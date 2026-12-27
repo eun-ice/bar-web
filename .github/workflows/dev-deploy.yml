@@ -9,9 +9,9 @@
 # The dev engines are, for each supported engine version (scripts/engine-versions.sh), the
 # package recorded for main's engine key of that version (ENGINE_VERSION=<version>
 # scripts/engine-key.sh; bar-infra's engine-keys.sh), and the same for the package with BARb
-# linked where the version has a BARb series (engine-key.sh --barb). A key without one is built
-# on GitHub's arm64 runner (site-engine.yml) and published with its key before the deploy; any
-# other main deploys at once.
+# linked and the light engine, where the version has them (engine-key.sh --barb, --light). A key
+# without one is built on GitHub's arm64 runner (site-engine.yml) and published with its key
+# before the deploy; any other main deploys at once.
 #
 # The environment "dev" (bar-infra's roots/github/dev-deploy.tf) holds the secrets, for main
 # only: DEV_DEPLOY_OUTPUTS (the infrastructure outputs and the dev-only deploy tokens ship and
@@ -55,14 +55,10 @@ jobs:
           INFRA_OUTPUTS: ${{ secrets.DEV_DEPLOY_OUTPUTS }}
         run: |
           keys='{}' missing='[]'
-          barbs=$(bar-web/scripts/engine-versions.sh --barb)
-          for version in $(bar-web/scripts/engine-versions.sh); do
-            for variant in default barb; do
-              args=()
-              if [[ $variant == barb ]]; then
-                grep -qxF "$version" <<<"$barbs" || continue
-                args=(--barb)
-              fi
+          for variant in default barb light; do
+            args=()
+            [[ $variant == default ]] || args=("--$variant")
+            for version in $(bar-web/scripts/engine-versions.sh "${args[@]}"); do
               name=$version-$variant
               key=$(ENGINE_VERSION=$version bar-web/scripts/engine-key.sh "${args[@]}")
               keys=$(jq -c --arg n "$name" --arg k "$key" '.[$n] = $k' <<<"$keys")

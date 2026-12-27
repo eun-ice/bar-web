@@ -13,7 +13,7 @@ on:
         type: string
         required: true
       variant:
-        description: default, or barb (build-site-engine.sh --barb)
+        description: default, barb or light (build-site-engine.sh --barb, --light)
         type: string
         default: default
 
@@ -68,7 +68,7 @@ jobs:
           variant=()
           case $VARIANT in
             default) ;;
-            barb) variant=(--barb) ;;
+            barb | light) variant=("--$VARIANT") ;;
             *) echo "unknown variant $VARIANT" >&2; exit 1 ;;
           esac
           package=$(scripts/build-site-engine.sh "${variant[@]}" --work "$RUNNER_TEMP/engine" --out "$RUNNER_TEMP/packages")
