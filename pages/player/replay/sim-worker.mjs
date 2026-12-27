@@ -39,6 +39,7 @@ import { censusOf, installCensus } from "../memory/census.mjs";
 import { HOST_PORT, startScriptOf } from "../skirmish/setup.mjs";
 import { bringSnapshot, describeRun, snapshotFor } from "../snapshot/find.mjs";
 import { lazyFile } from "../snapshot/lazy-file.mjs";
+import { pieceOf, sizeByPieces } from "../snapshot/pieces.mjs";
 import { gameGoesOn, resumeFrom, snapshotConfig } from "../snapshot/resume.mjs";
 import { bakedSetup, commanderToTell } from "../snapshot/side.mjs";
 import { gameLoaded, planSnapshot, takeSnapshot } from "../snapshot/take.mjs";
@@ -76,7 +77,7 @@ import {
 } from "./opfs-cache.mjs";
 import { packPlace } from "./pack-store.mjs";
 import { isFetched, isTexture } from "./prefetch.mjs";
-import { programAddress, programBytesOf, programLoader } from "./program.mjs";
+import { compileAhead, programAddress, programBytesOf, programLoader } from "./program.mjs";
 import { progressReports } from "./progress.mjs";
 import { createReadTrace } from "./read-trace.mjs";
 import { RepeatSampler } from "./repeat-sampler.mjs";
@@ -86,6 +87,7 @@ import {
   gameContent,
   mapEntry,
   replayContent,
+  resumedContent,
   startEntries,
 } from "./replay-content.mjs";
 import { engineMismatch, requestInfo } from "./replay-link.mjs";
@@ -243,9 +245,41 @@ function setupInputs(manifest, request, { setup = request.setup, ...options } = 
   return sourceInputs(manifest, request.source, setup, load, options);
 }
 
-// LuaUI is loaded anew, so the game's files are brought as for a load. The engine has read its own.
-const resumedInputs = (manifest, request) =>
-  setupInputs(manifest, request, { prepare: prepareResumed });
+// A game that goes on from a snapshot waits for none of its content: the snapshot carries what is
+// read first (snapshot/pieces.mjs), and the rest comes while the game runs. The engine waits for a
+// file that it opens before.
+async function resumedInputs(manifest, request) {
+  const { base } = request.source;
+  const cacheDir = await openCache(CACHE_NAME);
+  const contentDir = await openContent(cacheDir);
+  const files = await prepareResumed(cacheDir, manifest.mounts);
+  phase("content");
+  const source = await openSource(request.source, contentDir);
+  const content = await resumedContent(source, request.setup);
+  files.mounts[CONTENT_MOUNT] = content.blobs;
+  files.content = { source: "http", game: content.game, lazy: true, ...source.stats() };
+  return { ...lazyInputs(content, base), files, map: resumedMap(content.map, base) };
+}
+
+function resumedMap({ entry, file }, base) {
+  return { file, entry: { ...entry, url: entryUrl(base, entry), priority: "low" } };
+}
+
+const mountedPath = ({ path }) => `${CONTENT_MOUNT}/${path}`;
+
+// The map's archive in the mount: whole, or waited for when a part is read that the snapshot lacks.
+function mapBlob({ entry, file }, pieces, bring) {
+  const path = mountedPath(entry);
+  const part = (start, end) => pieceOf(pieces, path, start, end);
+  const data = file ?? lazyFile(sizeByPieces(pieces, path), () => bring(entry), part);
+  return { name: entry.path, data };
+}
+
+// A pool file that the snapshot carries, or null.
+function carriedFile(pieces, entry) {
+  const piece = pieces.find(({ path }) => path === mountedPath(entry));
+  return piece ? new Blob([piece.bytes]) : null;
+}
 
 // Game version and map come from the online page's handover.
 function spectateInputs(manifest, request) {
@@ -293,14 +327,6 @@ async function broughtInputs(manifest, sourceSpec, { dir, content: contentDir },
     lazy,
     onPlan: (plan) => tellPlan(plan, files.programBytes),
   });
-  const fallback = lazy ? fallbackEntries(content.packageEntries, sourceSpec.base) : null;
-  const copies = withUrls(content.copies, sourceSpec.base);
-  const gameFiles = () =>
-    new Map([
-      ...fileIndex(content.sdpFiles, new Map([...fallback, ...copies])),
-      ...withUrls(previewEntries(content.sdpFiles), sourceSpec.base),
-    ]);
-  const whenIdle = (e) => ({ ...e, url: entryUrl(sourceSpec.base, e), priority: "low" });
   files.mounts[CONTENT_MOUNT] = content.blobs;
   files.content = {
     source: sourceSpec.kind,
@@ -315,10 +341,23 @@ async function broughtInputs(manifest, sourceSpec, { dir, content: contentDir },
     expected: content.expected,
     files,
     demoFile: content.demoFile,
-    sdpFiles: content.sdpFiles,
     cache: content.cache,
+    ...(lazy ? lazyInputs(content, sourceSpec.base) : { sdpFiles: content.sdpFiles }),
+  };
+}
+
+// The files that come while the engine runs, and those it may ask for.
+function lazyInputs(content, base) {
+  const fallback = fallbackEntries(content.packageEntries, base);
+  const copies = withUrls(content.copies, base);
+  const whenIdle = (e) => ({ ...e, url: entryUrl(base, e), priority: "low" });
+  return {
+    sdpFiles: content.sdpFiles,
     fallback,
-    gameFiles: fallback && gameFiles(),
+    gameFiles: new Map([
+      ...fileIndex(content.sdpFiles, new Map([...fallback, ...copies])),
+      ...withUrls(previewEntries(content.sdpFiles), base),
+    ]),
     // after the program, and the files that the engine waits for
     background: content.background.map(whenIdle),
     later: content.later.map(whenIdle),
@@ -451,7 +490,13 @@ const helperFailure = (message) =>
 
 // The helper (fallback-worker.mjs) serves the background files, the engine's blocking lookups
 // and the page's game-files reads (game-files.mjs). stop() resolves null if it does not answer in time.
-async function startFallbackHelper(limits, { background, later }, gameFiles, source, known) {
+async function startFallbackHelper(
+  limits,
+  { background, later, resumed = false },
+  gameFiles,
+  source,
+  known,
+) {
   const shared = createShared();
   const { port1, port2 } = new MessageChannel();
   const news = new MessageChannel();
@@ -465,11 +510,18 @@ async function startFallbackHelper(limits, { background, later }, gameFiles, sou
     stopped = resolve;
   });
   const stored = new Map(); // path -> the File the helper holds (fallback.mjs reads it in place)
+  const watched = new Map(); // path -> what to call once it has come, or could not
+  const arrived = (path) => {
+    watched.get(path)?.();
+    watched.delete(path);
+  };
   const ready = new Promise((resolve, reject) => {
     helper.onerror = ({ message }) => reject(helperFailure(message)); // nothing once it is ready
     helper.onmessage = ({ data }) => {
       if (data.stored) for (const { path, file } of data.stored) stored.set(path, file);
-      else if (data.ready) resolve();
+      if (data.stored) for (const { path } of data.stored) arrived(path);
+      if (data.failed) arrived(data.failed);
+      if (data.ready) resolve();
       else if (data.stopped) stopped(data.stopped);
       else if (data.note) note(data.note);
     };
@@ -477,7 +529,7 @@ async function startFallbackHelper(limits, { background, later }, gameFiles, sou
   const { kind, base, fallbacks } = source;
   const content = { kind, base, ...(fallbacks ? { fallbacks } : {}) };
   const memory = heldInMemory();
-  const message = { shared, limits, background, later, source: content, known, memory };
+  const message = { shared, limits, background, later, resumed, source: content, known, memory };
   helper.postMessage(
     { ...message, gameFiles: { port: port1, index: gameFiles }, news: news.port2 },
     [port1, news.port2],
@@ -487,6 +539,8 @@ async function startFallbackHelper(limits, { background, later }, gameFiles, sou
     pagePort: port2,
     call: createCaller(shared, (entry) => helper.postMessage(entry)),
     stored: (entry) => stored.get(entry.path) ?? null,
+    begin: () => helper.postMessage({ begin: true }), // the background of a resumed game
+    whenCome: (path, tell) => watched.set(path, tell),
     tidy: () => helper.postMessage({ tidy: true }),
     stop: () => helperSummary(helper, summary, HELPER_STOP_MS),
   };
@@ -598,7 +652,7 @@ async function warm(request) {
 }
 
 // The program's bytes are told once it is there: only the browser sees them come.
-function program(manifest, plannedBytes = 0) {
+function program(manifest, plannedBytes = 0, compiled = null) {
   const tell = (receivedBytes, files) =>
     postMessage({
       progress: {
@@ -614,6 +668,7 @@ function program(manifest, plannedBytes = 0) {
   if (plannedBytes > 0) tell(0, 0);
   return programLoader(programAddress(manifest, location.href), {
     line,
+    compiled,
     onRetry: ({ attempt, error }) => note(`retry ${attempt} of the program: ${error.message}`),
     onReady: () => plannedBytes > 0 && tell(plannedBytes, 1),
   });
@@ -662,13 +717,22 @@ async function gameInputs(manifest, request, description, settings) {
   if (found) {
     mark("snapshot-found");
     const refused = (error) => note(`no start from the snapshot: ${errorText(error)}`);
-    const bringing = bringSnapshot(found, refused);
+    const compiled = compileAhead(programAddress(manifest, location.href));
+    const bringing = bringSnapshot(found, refused, { onProgress: snapshotProgress(found.bytes) });
     const inputs = await resumedInputs(manifest, request);
     const snapshot = await bringing;
     mark("snapshot-read");
-    if (snapshot) return { inputs, snapshot };
+    if (snapshot) return { inputs, snapshot, compiled };
   }
-  return { inputs: await runInputs(manifest, request), snapshot: null };
+  return { inputs: await runInputs(manifest, request), snapshot: null, compiled: null };
+}
+
+function snapshotProgress(plannedBytes) {
+  const tell = progressReports(postMessage, { batch: "snapshot" });
+  return (receivedBytes) => {
+    const finished = receivedBytes >= plannedBytes;
+    tell({ plannedFiles: 1, plannedBytes, receivedBytes, finished });
+  };
 }
 
 // A snapshot is made of the setup that its description names.
@@ -700,7 +764,7 @@ async function run(asked) {
     ? await describeSetup(request, manifest, engineArguments)
     : null;
   const widget = await fetchText(manifest.widget);
-  const { inputs, snapshot } = await gameInputs(manifest, request, description, settings);
+  const { inputs, snapshot, compiled } = await gameInputs(manifest, request, description, settings);
   if (inputs.refusal) return { replayInfo: inputs.info, refused: true, error: inputs.refusal };
   const { files } = inputs;
   const expected = live
@@ -740,11 +804,12 @@ async function run(asked) {
     ? await startFallbackHelper(
         request.fallbackLimits,
         {
-          background: backgroundPlan(
-            backgroundMode(request.background, live),
-            inputs.background ?? [],
-          ),
+          background: [
+            ...(inputs.map && !inputs.map.file ? [inputs.map.entry] : []),
+            ...backgroundPlan(backgroundMode(request.background, live), inputs.background ?? []),
+          ],
           later: inputs.later ?? [],
+          resumed: snapshot !== null,
         },
         inputs.gameFiles,
         request.source,
@@ -762,18 +827,25 @@ async function run(asked) {
     script,
   });
   const written = { files: runFiles, settings };
+  const { map = null } = inputs;
+  const carried = (entry) => snapshot && carriedFile(snapshot.state.pieces, entry);
   const blockCache = manifest.blockCache ? createBlockCache(manifest.blockCache) : null;
   const engine = startEngine(createEngine, {
     wasm: manifest.wasm,
-    program: program(manifest, files.programBytes),
+    program: program(manifest, files.programBytes, compiled),
     memory: snapshot ? snapshotConfig(snapshot) : engineMemory({ arch, phone: request.phone }),
     arguments: engineArguments,
     websocket: request.spectate,
     initialized: request.takeSnapshot ? planSnapshot : undefined,
     prepare: (m) => {
+      const call = helper && failingAsRead(m, waitingNoted(helper.call));
+      if (map) {
+        const bring = (entry) => helper.stored(entry) ?? call({ ...entry, priority: undefined });
+        files.mounts[CONTENT_MOUNT].push(mapBlob(map, snapshot.state.pieces, bring));
+      }
       for (const [mount, blobs] of Object.entries(files.mounts))
         engineFs.mountReadOnly(m, mount, blobs);
-      if (files.helper) files.helper.call = failingAsRead(m, waitingNoted(helper.call));
+      if (files.helper) files.helper.call = call;
       if (snapshot) {
         resumeFrom(snapshot, m, poolThreads(settings));
         engineFs.writeTexts(m, written);
@@ -788,7 +860,7 @@ async function run(asked) {
         fallback = installFallback(m, {
           entries: inputs.fallback,
           fetchFile: waitingNoted(helper.call),
-          stored: helper.stored,
+          stored: (entry) => carried(entry) ?? helper.stored(entry),
           onFailure: failFetch,
           origin: timings.started,
           standIn: textureStandIn,
@@ -804,6 +876,7 @@ async function run(asked) {
   });
   const module = await engine.ready;
   if (snapshot) await gameGoesOn(module);
+  if (map && !map.file) helper.whenCome(map.entry.path, () => postMessage({ mapHere: true }));
   if (request.spectate) watchGameSocket(module);
   const hosting = request.hostRoom ? hostFriends(module, request.hostRoom) : null;
   const gameFiles = helper?.pagePort ?? null;
@@ -814,16 +887,19 @@ async function run(asked) {
         renderInterface: renderInterface(module),
         sleepControl: sleepControl(module),
         gameFiles,
+        mapComes: map !== null && !map.file,
       },
     },
     gameFiles ? [gameFiles] : [],
   );
+  if (snapshot) helper.begin();
   timings.engineStarted = performance.now();
   phase("engine");
   if (request.takeSnapshot)
     await postSnapshot(
       module,
       { description, threads: poolThreads(settings) },
+      { folder: `${CONTENT_MOUNT}/`, blockSize: manifest.blockCache?.blockSize ?? 1 },
       request.takeSnapshot,
     );
   const watcher = watchProgress(module, expected);
@@ -848,9 +924,18 @@ async function run(asked) {
   return inputs.info ? { replayInfo: inputs.info, ...result } : result;
 }
 
-async function postSnapshot(module, made, { settleMs }) {
+// The page reads what its renderer reads first, and answers through the port.
+function pageReadsFirst() {
+  const { port1, port2 } = new MessageChannel();
+  postMessage({ readFirst: port2 }, [port2]);
+  return new Promise((resolve) => {
+    port1.onmessage = resolve;
+  });
+}
+
+async function postSnapshot(module, made, content, { settleMs }) {
   await gameLoaded(module, renderInterface(module), settleMs);
-  const parts = await takeSnapshot(module, made);
+  const parts = await takeSnapshot(module, made, content, pageReadsFirst);
   postMessage({ snapshot: new Blob(parts) });
 }
 

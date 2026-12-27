@@ -23,7 +23,7 @@ import { mapArchive } from "../data/replay-info.mjs";
 import { packageCache } from "./archive-cache.mjs";
 import { expectedBytes } from "./opfs-cache.mjs";
 import { fetchPlan, MODINFO } from "./prefetch.mjs";
-import { ALL_AHEAD, packGroupsFor, planWithPacks } from "./start-packs.mjs";
+import { ALL_AHEAD, afterResume, packGroupsFor, planWithPacks } from "./start-packs.mjs";
 
 export const CONTENT_MOUNT = "/content";
 
@@ -227,6 +227,27 @@ async function sizeOf(source, plan, map) {
   const missing = await source.missing?.([...aheadFetched(plan), ...plan.background, map]);
   const asked = missing?.entries.find(({ path }) => path === map.path);
   return { bytes: missing?.bytes, map: asked ?? map };
+}
+
+// What a game that goes on from a snapshot has of its content when it starts: the files stored on
+// this device. `map`: {entry, file}, the file null until it has been fetched.
+export async function resumedContent(source, setup) {
+  const stored = await source.stored();
+  const { game, packageEntries, ...started } = await gamePlan(source, setup, true);
+  const plan = afterResume(started, stored);
+  const map = mapEntry(setup);
+  const kept = stored.has(map.path) ? [...plan.ahead, map] : plan.ahead;
+  const files = await source.files(kept);
+  return {
+    blobs: [...game.read, ...plan.ahead.map((e, i) => [e, files[i]])].map(blob),
+    map: { entry: map, file: stored.has(map.path) ? files.at(-1) : null },
+    game: { package: game.md5, files: game.sdpFiles.length, poolFiles: plan.ahead.length },
+    sdpFiles: game.sdpFiles,
+    packageEntries,
+    background: plan.background,
+    later: plan.later ?? [],
+    copies: copyEntries(game.sdpFiles, plan.smaller),
+  };
 }
 
 // What a game and map need from the source without a replay. `options.lazy` loads only the

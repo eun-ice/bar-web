@@ -109,12 +109,12 @@ async function drawGame(page, reader, engine, run, allyTeam) {
   // the quality preset stays BAR's graphics setting's, see barConfig
   const device = profileAndScale(viewer, gpu, new URLSearchParams(location.search));
   viewer.requestView(allyTeam); // the team tables are not read yet
-  const reads = pageReads(viewer, engine.gameFiles);
+  const reads = pageReads(viewer, engine.gameFiles, engine);
   enableModels(viewer, reads, { finer });
   viewer.enableIcons(iconAssets(reads.read));
   enableDecals(viewer, reads.read, { bc: true });
   const metal = createMapMetal();
-  loadMapTexture(viewer, { bc: true, metal }).catch((e) =>
+  loadMapTexture(viewer, { bc: true, metal, mapHere: engine.mapHere }).catch((e) =>
     console.warn(`[skirmish] map texture: ${e}`),
   );
   return { viewer, setQuality, read: reads.read, mapMetal: metal.promise, device };

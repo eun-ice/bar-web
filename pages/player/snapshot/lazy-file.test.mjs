@@ -14,3 +14,13 @@ test("a lazy file is fetched once, at its first read", async () => {
   assert.equal(file.slice(3, 9).size, 1);
   assert.equal(fetches, 1);
 });
+
+test("a part that is here is not fetched for", async () => {
+  const fetched = [];
+  const part = (start, end) => (end <= 2 ? new Uint8Array([9, 8]).subarray(start, end) : null);
+  const file = lazyFile(4, () => fetched.push(1) && new Uint8Array(4), part);
+  assert.deepEqual([...new Uint8Array(await file.slice(1, 2).arrayBuffer())], [8]);
+  assert.equal(fetched.length, 0);
+  file.slice(0, 9);
+  assert.equal(fetched.length, 1);
+});

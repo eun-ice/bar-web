@@ -96,6 +96,10 @@ export function watchWorker(worker, run) {
   const done = new Promise((resolve) => {
     finished = resolve;
   });
+  let mapHasCome;
+  const mapHere = new Promise((resolve) => {
+    mapHasCome = resolve;
+  });
   worker.onmessage = ({ data }) => {
     if (data.log) run.log.push(...data.log);
     if (data.log) run.onLog?.(data.log);
@@ -112,7 +116,8 @@ export function watchWorker(worker, run) {
     if (data.gameSocketClosed) run.onSocketClosed?.();
     if (data.news) data.news.onmessage = ({ data: news }) => loading.receive(news);
     loading.receive(data);
-    if (data.engine) engine(data.engine);
+    if (data.mapHere || (data.engine && !data.engine.mapComes)) mapHasCome();
+    if (data.engine) engine({ ...data.engine, mapHere });
     if (data.done) finished(data.done);
     if (data.error) finished({ error: data.error, reason: data.reason });
   };

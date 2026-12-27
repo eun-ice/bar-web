@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { keyOf } from "./description.mjs";
 import { bringSnapshot, describeRun, snapshotFor } from "./find.mjs";
-import { imageParts } from "./image.mjs";
+import { copyMemory, imageParts } from "./image.mjs";
 
 const RUN = {
   enginePackage: "e1",
@@ -43,7 +43,8 @@ test("an engine that is not a stored package has no snapshots, and none are aske
   assert.deepEqual(asked, []);
 });
 
-const imageOf = (description) => new Blob(imageParts(new Uint8Array(65536), { description }));
+const imageOf = (description) =>
+  new Blob(imageParts(copyMemory(new Uint8Array(65536)), { description }));
 const serving = (blob) => async () => ({ ok: true, body: blob.stream() });
 
 async function brought(imageDescription, fetchFn = serving(imageOf(imageDescription))) {

@@ -1,7 +1,7 @@
 // The snapshot of an engine as one file, readable while it comes:
 //   magic "BWSN", u32 format version, u32 length of the head, the head (JSON), then the contents
-//   of the head's `files` and the memory's used pages, in order.
-// The head: {memoryBytes, runs, files, links, directories, streams, ...}. `runs` are the used
+//   of the head's `files` and `pieces` (pieces.mjs) and the memory's used pages, in order.
+// The head: {memoryBytes, runs, files, pieces, links, directories, streams, ...}. `runs` are the used
 // pages as [first page, count]; all others are zero, as a new memory is.
 
 export const IMAGE_VERSION = 1;
@@ -31,12 +31,24 @@ export function usedRuns(bytes) {
 const pagesOf = (memory, [page, count]) =>
   memory.subarray(page * PAGE_BYTES, (page + count) * PAGE_BYTES);
 
-// `files`: [{path, bytes}]. Answers the image in parts, the memory's copied out of it.
-export function imageParts(memory, { files = [], ...head }) {
+// A copy of the memory's used pages: {memoryBytes, runs, pages}.
+export function copyMemory(memory) {
   const runs = usedRuns(memory);
-  const listed = files.map(({ path, bytes }) => ({ path, size: bytes.length }));
+  return {
+    memoryBytes: memory.length,
+    runs,
+    pages: runs.map((run) => pagesOf(memory, run).slice()),
+  };
+}
+
+const listed = (contents) =>
+  contents.map(({ bytes, ...rest }) => ({ ...rest, size: bytes.length }));
+
+// copy: copyMemory's. `files`: [{path, bytes}], `pieces`: [{path, at, bytes}]. Answers the image in
+// parts.
+export function imageParts({ pages, ...memory }, { files = [], pieces = [], ...head }) {
   const text = new TextEncoder().encode(
-    JSON.stringify({ ...head, memoryBytes: memory.length, runs, files: listed }),
+    JSON.stringify({ ...head, ...memory, files: listed(files), pieces: listed(pieces) }),
   );
   const prefix = new DataView(new ArrayBuffer(PREFIX_BYTES));
   prefix.setUint32(0, MAGIC, true);
@@ -45,8 +57,8 @@ export function imageParts(memory, { files = [], ...head }) {
   return [
     new Uint8Array(prefix.buffer),
     text,
-    ...files.map(({ bytes }) => bytes),
-    ...runs.map((run) => pagesOf(memory, run).slice()),
+    ...[...files, ...pieces].map(({ bytes }) => bytes),
+    ...pages,
   ];
 }
 
@@ -90,15 +102,29 @@ async function readHead(filler) {
 // The head alone: what the image was made from.
 export const headOf = (stream) => readHead(new Filler(stream));
 
+const pageCount = (runs) => runs.reduce((sum, [, count]) => sum + count, 0);
+
 // Reads an image from a stream of bytes. `makeMemory(head)` gives the memory's bytes, all zero,
-// once the head is there. Answers the head with the files' contents.
-export async function readImage(stream, makeMemory) {
+// once the head is there. Answers the head with the contents of the files and pieces.
+// onRead(share) hears how much of the memory has come, from 0 to 1.
+export async function readImage(stream, makeMemory, onRead = () => {}) {
   const filler = new Filler(stream);
   const head = await readHead(filler);
   const memory = makeMemory(head);
-  const files = [];
-  for (const { path, size } of head.files)
-    files.push({ path, bytes: await filler.fill(new Uint8Array(size)) });
-  for (const run of head.runs) await filler.fill(pagesOf(memory, run));
-  return { ...head, files };
+  const contents = async (list) => {
+    const filled = [];
+    for (const { size, ...rest } of list)
+      filled.push({ ...rest, bytes: await filler.fill(new Uint8Array(size)) });
+    return filled;
+  };
+  const files = await contents(head.files);
+  const pieces = await contents(head.pieces);
+  const pages = pageCount(head.runs);
+  let read = 0;
+  for (const run of head.runs) {
+    await filler.fill(pagesOf(memory, run));
+    read += run[1];
+    onRead(read / pages);
+  }
+  return { ...head, files, pieces };
 }

@@ -21,8 +21,10 @@ import {
 } from "../../../../pages/player/skirmish/choices.mjs";
 import { WASM32_MAX_UNITS } from "../../../../pages/player/skirmish/setup.mjs";
 import { barDefaults, workerRequest } from "../../../../pages/player/skirmish/worker-request.mjs";
+import { firstMapFiles } from "../../../../pages/player/viewer/map-texture.mjs";
 import { WASM32, WASM64 } from "../../../../pages/ui/engine-support.mjs";
 import {
+  AssetChannel,
   CommandChannel,
   InterfaceReader,
   locate,
@@ -80,6 +82,14 @@ async function openedInterface({ memory, renderInterface }) {
   }
 }
 
+// What the skirmish page's renderer reads before it shows the map: the snapshot carries it.
+async function readFirst(engine, port) {
+  const { reader } = await openedInterface(engine);
+  const assets = new AssetChannel(reader);
+  for (const path of firstMapFiles(reader.mapInfo().fileName)) await assets.fetch(path);
+  port.postMessage({ read: true });
+}
+
 function download(blob) {
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
@@ -118,6 +128,7 @@ export async function run(params) {
     step("frame-100");
   }
 
+  let engine;
   const done = new Promise((resolve) => {
     worker.onerror = (event) => resolve({ error: `worker: ${event.message}` });
     worker.onmessage = ({ data }) => {
@@ -129,6 +140,9 @@ export async function run(params) {
       if (data.waitingFor) console.info(`[waiting] ${data.waitingFor}`);
       if (data.phase) step(data.phase);
       if (data.mark) step(data.mark);
+      if (data.engine) engine = data.engine;
+      if (data.readFirst)
+        readFirst(engine, data.readFirst).catch((error) => resolve({ error: String(error) }));
       if (data.engine)
         start(data.engine).then(
           () => options.frames || resolve({ played: true }),

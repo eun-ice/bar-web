@@ -7,10 +7,16 @@ import { loadGround } from "./ground-textures.mjs";
 import { fogColourOf } from "./map-atmosphere.mjs";
 import { showMapColours } from "./page-shell.mjs";
 
+const MAPINFO = "mapinfo.lua";
+
+// What loadMapTexture reads before it shows the map's colours: a snapshot carries them
+// (snapshot/pieces.mjs).
+export const firstMapFiles = (mapFile) => [mapFile, MAPINFO];
+
 // Reads mapinfo.lua without holding up the picture: its fog colour is the sky; the map's metal goes to `metal`.
 function readMapinfo(viewer, smf, metal) {
   viewer
-    .findAsset("mapinfo.lua")
+    .findAsset(MAPINFO)
     .catch(() => null)
     .then((bytes) => {
       const text = bytes ? new TextDecoder().decode(bytes) : null;
@@ -27,7 +33,11 @@ export function groundFailure(error, warn = console.warn) {
 
 // Returns what it did, and the minimap's levels (kept out of the result). A failed ground is
 // tried again later (ground-retry.mjs); `step(name)` hears each step (after-end.mjs setupStep).
-export async function loadMapTexture(viewer, { bc, ground = true, metal = null, step = () => {} }) {
+// `mapHere`: resolves once the map's archive has come, until when the minimap is drawn alone.
+export async function loadMapTexture(
+  viewer,
+  { bc, ground = true, metal = null, step = () => {}, mapHere = Promise.resolve() },
+) {
   const started = performance.now();
   const path = viewer.map.fileName;
   step("map: file");
@@ -37,6 +47,7 @@ export async function loadMapTexture(viewer, { bc, ground = true, metal = null, 
   readMapinfo(viewer, smf, metal);
   const useBc = bc && viewer.supportsBc;
   showMapColours(viewer, smf.minimap, bc);
+  await mapHere;
   const read = (p) => viewer.findAsset(p);
   const groundOptions = { bc: useBc, maxSize: viewer.maxTextureSize, step };
   const loaded = () => loadGround(viewer, smf, read, groundOptions).catch((e) => groundFailure(e));

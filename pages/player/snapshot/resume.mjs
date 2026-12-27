@@ -22,19 +22,20 @@ export function snapshotMemory(memoryBytes, arch, Memory = globalThis.WebAssembl
 }
 
 // {memory, state} from an image's stream.
-export async function readSnapshot(stream, arch) {
+export async function readSnapshot(stream, arch, onRead) {
   let memory;
-  const state = await readImage(stream, ({ memoryBytes }) => {
+  const makeMemory = ({ memoryBytes }) => {
     memory = snapshotMemory(memoryBytes, arch);
     return new Uint8Array(memory.buffer);
-  });
+  };
+  const state = await readImage(stream, makeMemory, onRead);
   return { memory, state };
 }
 
-export async function fetchSnapshot(url, arch, fetchFn = fetch) {
+export async function fetchSnapshot(url, arch, { fetchFn = fetch, onRead } = {}) {
   const response = await fetchFn(url);
   if (!response.ok) throw new Error(`the snapshot ${url}: ${response.status}`);
-  return readSnapshot(response.body, arch);
+  return readSnapshot(response.body, arch, onRead);
 }
 
 // The Emscripten settings of such a start.

@@ -12,8 +12,9 @@ const MODEL_FILES_AT_ONCE = 8;
 // `readModel`: for the model loader, whose files do not wait behind the panels' many pictures;
 // `preview`: a texture's small copy, or null (game-previews.mjs); `atOnce`: how many files the
 // model loader may ask for at a time (the engine answers one).
-export function pageReads(viewer, gameFiles) {
-  const engineRead = (path) => viewer.findAsset(path);
+// `mapHere`: resolves once the map's archive has come. The engine would stop the game to wait for it.
+export function pageReads(viewer, gameFiles, { mapHere = Promise.resolve() } = {}) {
+  const engineRead = (path) => mapHere.then(() => viewer.findAsset(path));
   if (!gameFiles) return { read: engineRead, readModel: engineRead, stats: null, atOnce: 1 };
   const files = gameFileReader(gameFiles);
   const read = (path, options) => patiently(() => files.read(path, options));

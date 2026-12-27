@@ -2,7 +2,9 @@
 // its threads but one and rests, the page copies memory and files, and the engine goes on.
 
 import { filesOf } from "./files.mjs";
-import { imageParts } from "./image.mjs";
+import { copyMemory, imageParts } from "./image.mjs";
+import { recordPieces } from "./pieces.mjs";
+import { gameGoesOn } from "./resume.mjs";
 import { until } from "./until.mjs";
 
 const REST_TIMEOUT_MS = 30_000;
@@ -31,13 +33,24 @@ export async function gameLoaded(module, locator, settleMs) {
   await new Promise((resolve) => setTimeout(resolve, settleMs));
 }
 
-// description: what the game was made from (description.mjs). threads: its pool's.
-export async function takeSnapshot(module, { description, threads }) {
-  await rested(module);
+// The engine's state while it rests, and a recording of its reads from where it goes on.
+function copyAtRest(module, { folder, blockSize }) {
   try {
-    const memory = new Uint8Array(module.wasmMemory.buffer);
-    return imageParts(memory, { ...filesOf(module.FS), description, threads });
+    const memory = copyMemory(new Uint8Array(module.wasmMemory.buffer));
+    const files = filesOf(module.FS);
+    return { memory, files, endReads: recordPieces(module, folder, blockSize) };
   } finally {
     module._recoil_snapshot_continue();
   }
+}
+
+// description: what the game was made from (description.mjs). threads: its pool's. content:
+// {folder, blockSize}, the mount whose reads the snapshot carries (pieces.mjs). readFirst():
+// resolves once the page has read what the renderer reads before it shows the map.
+export async function takeSnapshot(module, { description, threads }, content, readFirst) {
+  await rested(module);
+  const { memory, files, endReads } = copyAtRest(module, content);
+  await gameGoesOn(module);
+  await readFirst();
+  return imageParts(memory, { ...files, description, threads, pieces: endReads() });
 }

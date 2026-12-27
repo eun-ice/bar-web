@@ -39,11 +39,16 @@ test("the name is matched without regard to case", async () => {
   assert.notEqual(blobs[0], original);
 });
 
-test("nothing changes without a luaui.lua, or when it is not among the files", async () => {
+test("nothing changes without a luaui.lua, or with one too small for the stub", async () => {
   const blobs = [original];
   assert.equal(await withLuaUIStub(blobs, sdp("other.lua")), blobs);
-  assert.equal(await withLuaUIStub([other], sdp("luaui.lua")).then((b) => b[0]), other);
   assert.equal(await withLuaUIStub(blobs, sdp("luaui.lua", 3)), blobs);
+});
+
+test("the stub is there before the game's own luaui.lua has come", async () => {
+  const blobs = await withLuaUIStub([other], sdp("luaui.lua"));
+  assert.equal(blobs[0], other);
+  assert.equal(blobs[1].name, original.name);
 });
 
 test("the stub includes the handler from the write directory", async () => {

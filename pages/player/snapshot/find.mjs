@@ -16,6 +16,7 @@ export async function snapshotFor(description, { contentBase, threads }, fetchFn
     url: new URL(found.file, new URL(index, globalThis.location?.href)).href,
     description,
     arch,
+    bytes: found.bytes,
   };
 }
 
@@ -25,9 +26,15 @@ export const describeRun = ({ enginePackage, arch, ...inputs }) =>
   describeGame({ engine: { package: enginePackage ?? null, arch }, ...inputs });
 
 // The image names what it was made from too, so a wrong index starts no wrong game.
-export async function bringSnapshot({ url, description, arch }, onFailure, fetchFn = fetch) {
+// onProgress(receivedBytes) counts the download's bytes as far as the image has been read.
+export async function bringSnapshot(
+  { url, description, arch, bytes = 0 },
+  onFailure,
+  { fetchFn = fetch, onProgress = () => {} } = {},
+) {
   try {
-    const snapshot = await fetchSnapshot(url, arch, fetchFn);
+    const onRead = (share) => onProgress(Math.round(share * bytes));
+    const snapshot = await fetchSnapshot(url, arch, { fetchFn, onRead });
     if (!sameGame(snapshot.state.description, description))
       throw new Error("it was made from another game");
     return snapshot;

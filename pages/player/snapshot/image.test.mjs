@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { headOf, imageParts, PAGE_BYTES, readImage, usedRuns } from "./image.mjs";
+import { copyMemory, headOf, imageParts, PAGE_BYTES, readImage, usedRuns } from "./image.mjs";
 
 const memoryWith = (pages, used) => {
   const memory = new Uint8Array(pages * PAGE_BYTES);
@@ -12,10 +12,13 @@ const streamOf = (parts) => new Blob(parts).stream();
 
 async function roundTrip(memory, state) {
   let restored;
-  const image = await readImage(streamOf(imageParts(memory, state)), ({ memoryBytes }) => {
-    restored = new Uint8Array(memoryBytes);
-    return restored;
-  });
+  const image = await readImage(
+    streamOf(imageParts(copyMemory(memory), state)),
+    ({ memoryBytes }) => {
+      restored = new Uint8Array(memoryBytes);
+      return restored;
+    },
+  );
   return { image, restored };
 }
 
@@ -37,13 +40,16 @@ test("an image gives back the files and the rest of the head", async () => {
     { path: "/write/a.txt", bytes: Uint8Array.of(1, 2, 3) },
     { path: "/write/empty", bytes: new Uint8Array(0) },
   ];
-  const { image } = await roundTrip(memoryWith(1, [0]), { files, streams: [{ fd: 3 }] });
+  const pieces = [{ path: "/content/map", at: 8, bytes: Uint8Array.of(7) }];
+  const state = { files, pieces, streams: [{ fd: 3 }] };
+  const { image } = await roundTrip(memoryWith(1, [0]), state);
   assert.deepEqual(image.files, files);
+  assert.deepEqual(image.pieces, pieces);
   assert.deepEqual(image.streams, [{ fd: 3 }]);
 });
 
 test("an image that ends too early is refused", async () => {
-  const parts = imageParts(memoryWith(4, [2]), {});
+  const parts = imageParts(copyMemory(memoryWith(4, [2])), {});
   await assert.rejects(
     readImage(streamOf(parts.slice(0, -1)), () => new Uint8Array(4 * PAGE_BYTES)),
     /ends too early/,
@@ -58,6 +64,6 @@ test("another file is refused", async () => {
 });
 
 test("the head can be read alone", async () => {
-  const parts = imageParts(memoryWith(4, [2]), { threads: 3 });
+  const parts = imageParts(copyMemory(memoryWith(4, [2])), { threads: 3 });
   assert.equal((await headOf(streamOf(parts.slice(0, 2)))).threads, 3);
 });
