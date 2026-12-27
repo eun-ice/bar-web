@@ -8,6 +8,7 @@ import {
   REDUCED_SETTINGS,
   readFrom,
   replayConfig,
+  runFiles,
   runSettings,
   springSettings,
   startScript,
@@ -94,23 +95,25 @@ function fakeModule() {
   return { files, module: { FS } };
 }
 
-const run = { links: {}, widget: "W", speed: 0, settings: {}, demoFile: "d" };
+const run = { widget: "W", speed: 0, demoFile: "d" };
+const writeRun = (module, options) =>
+  writeRunFiles(module, { links: {}, settings: {}, files: runFiles(options) });
 
 test("the LuaUI stub's handler is written to the write directory when the run has the stub", () => {
   const stubbed = fakeModule();
-  writeRunFiles(stubbed.module, {
+  writeRun(stubbed.module, {
     ...run,
     luaUIHandler: { path: "LuaUI/viewer_main.lua", text: "sync_logger.lua" },
   });
   assert.match(stubbed.files["/write/LuaUI/viewer_main.lua"], /sync_logger\.lua/);
   const plain = fakeModule();
-  writeRunFiles(plain.module, run);
+  writeRun(plain.module, run);
   assert.equal(plain.files["/write/LuaUI/viewer_main.lua"], undefined);
 });
 
 test("our LuaUI files are written to the write directory, in their folders", () => {
   const { files, module } = fakeModule();
-  writeRunFiles(module, {
+  writeRun(module, {
     ...run,
     luaUIFiles: [
       { path: "LuaUI/Widgets/ours.lua", text: "ours" },

@@ -1,0 +1,36 @@
+// Whether the data host has a snapshot of the game about to start (index-file.mjs), and its
+// download. Whatever goes wrong here means the normal load.
+
+import { describeGame, sameGame } from "./description.mjs";
+import { findSnapshot, indexUrl, packageOfManifest, readIndex } from "./index-file.mjs";
+import { fetchSnapshot } from "./resume.mjs";
+
+// {url, description, arch} of the snapshot to start from, or null.
+export async function snapshotFor(description, { contentBase, threads }, fetchFn = fetch) {
+  const { package: enginePackage, arch } = description.engine;
+  if (!enginePackage) return null;
+  const index = indexUrl(contentBase, enginePackage);
+  const found = await findSnapshot(await readIndex(index, fetchFn), description, threads);
+  if (!found) return null;
+  return {
+    url: new URL(found.file, new URL(index, globalThis.location?.href)).href,
+    description,
+    arch,
+  };
+}
+
+export const describeRun = ({ manifestUrl, arch, ...inputs }) =>
+  describeGame({ engine: { package: packageOfManifest(manifestUrl), arch }, ...inputs });
+
+// The image names what it was made from too, so a wrong index starts no wrong game.
+export async function bringSnapshot({ url, description, arch }, onFailure, fetchFn = fetch) {
+  try {
+    const snapshot = await fetchSnapshot(url, arch, fetchFn);
+    if (!sameGame(snapshot.state.description, description))
+      throw new Error("it was made from another game");
+    return snapshot;
+  } catch (error) {
+    onFailure(error);
+    return null;
+  }
+}

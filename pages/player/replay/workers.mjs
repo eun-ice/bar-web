@@ -7,7 +7,7 @@
 
 import { countOf, rememberedWorkers } from "../../shared/thread-setting.mjs";
 
-const WORKER_KEY = "WorkerThreadCount";
+export const WORKER_KEY = "WorkerThreadCount";
 
 // On 12 logical cores, 4 threads cost nothing measurable against 12, and fewer leave room for
 // the renderer and the page.
@@ -32,3 +32,5 @@ export function workerSettings({ requested, manifestSettings = {}, cores }) {
   if (WORKER_KEY in manifestSettings) return {};
   return { [WORKER_KEY]: String(defaultWorkerCount(cores)) };
 }
+
+export const poolThreads = (settings) => Number(settings[WORKER_KEY]);

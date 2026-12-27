@@ -64,38 +64,39 @@ export function mountReadOnly(module, mountpoint, blobs) {
   module.FS.mount(module.WORKERFS, { blobs }, mountpoint);
 }
 
-export function writeRunFiles(
-  module,
-  {
-    links,
-    widget,
-    speed,
-    stopFrame,
-    settings,
-    demoFile,
-    script,
-    archiveCache,
-    luaUIHandler,
-    luaUIFiles = [],
-  },
-) {
-  const { FS } = module;
-  FS.mkdirTree(WIDGET_DIR);
+// Every text file that the run's writing puts in the write directory, but the settings and the
+// archive cache. What a game is made from (snapshot/description.mjs) is read from here too.
+export function runFiles({
+  widget,
+  speed,
+  stopFrame,
+  demoFile,
+  script,
+  luaUIHandler,
+  luaUIFiles = [],
+}) {
+  const inWriteDir = ({ path, text }) => ({ path: `${WRITE_DIR}/${path}`, text });
+  return [
+    { path: `${WIDGET_DIR}/sync_logger.lua`, text: widget },
+    ...(luaUIHandler ? [inWriteDir(luaUIHandler)] : []),
+    ...luaUIFiles.map(inWriteDir),
+    { path: `${CONFIG_DIR}/replay_config.lua`, text: replayConfig(speed, stopFrame) },
+    { path: `${WRITE_DIR}/startscript.txt`, text: script ?? startScript(demoFile) },
+  ];
+}
+
+function writeText(FS, path, text) {
+  FS.mkdirTree(dirname(path));
+  FS.writeFile(path, text);
+}
+
+// links: name -> target, in the write directory. files: runFiles.
+export function writeRunFiles({ FS }, { links, files, settings, archiveCache }) {
+  FS.mkdirTree(WRITE_DIR);
   for (const [name, target] of Object.entries(links)) FS.symlink(target, `${WRITE_DIR}/${name}`);
-  FS.mkdirTree(CONFIG_DIR);
-  FS.writeFile(`${WIDGET_DIR}/sync_logger.lua`, widget);
-  if (luaUIHandler) FS.writeFile(`${WRITE_DIR}/${luaUIHandler.path}`, luaUIHandler.text);
-  for (const { path, text } of luaUIFiles) {
-    FS.mkdirTree(dirname(`${WRITE_DIR}/${path}`));
-    FS.writeFile(`${WRITE_DIR}/${path}`, text);
-  }
-  FS.writeFile(`${CONFIG_DIR}/replay_config.lua`, replayConfig(speed, stopFrame));
-  FS.writeFile(`${WRITE_DIR}/springsettings.cfg`, springSettings(settings));
-  FS.writeFile(`${WRITE_DIR}/startscript.txt`, script ?? startScript(demoFile));
-  if (archiveCache) {
-    FS.mkdirTree(dirname(CACHE_PATH));
-    FS.writeFile(CACHE_PATH, archiveCache);
-  }
+  for (const { path, text } of files) writeText(FS, path, text);
+  writeText(FS, `${WRITE_DIR}/springsettings.cfg`, springSettings(settings));
+  if (archiveCache) writeText(FS, CACHE_PATH, archiveCache);
 }
 
 // The engine accepts a cached archive only if its file has the cached mtime, and WORKERFS

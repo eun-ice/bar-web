@@ -1,4 +1,4 @@
-# recoil: 2026.09.03 with its series..web/memory
+# recoil: 2026.09.03 with its series..web/snapshot
 # Written by scripts/engine-patches.sh export-light; applied by scripts/engine-patches.sh apply.
 
 diff --git a/rts/Game/CMakeLists.txt b/rts/Game/CMakeLists.txt
@@ -322,6 +322,63 @@ index 633ceb0f31a70d840445fdca1f0996dddd04564d..bfe7f100fa17e6b4d4e4f4f088dfb5cb
  
  	constexpr int TILE_MIP_OFFSET[] = {0, 512, 512+128, 512+128+32};
  	constexpr int BLOCK_SIZE = 32;
+diff --git a/rts/Net/GameServer.cpp b/rts/Net/GameServer.cpp
+index 56ebe8b8403c72800ffbdcc2f773aba7fb7d2a6c..bb76adcb31d21eacce0b579392dd3fd5cdcb51d0 100644
+--- a/rts/Net/GameServer.cpp
++++ b/rts/Net/GameServer.cpp
+@@ -2777,6 +2777,8 @@ void CGameServer::UpdateLoop()
+ 		Threading::SetAffinity(~0);
+ 
+ 		while (!quitServer) {
++			if (threadPaused)
++				return;
+ 
+ 			if (udpListener != nullptr)
+ 				udpListener->Update(loopSleepTime);
+@@ -2814,6 +2816,20 @@ void CGameServer::UpdateLoop()
+ }
+ 
+ 
++void CGameServer::PauseThread()
++{
++	threadPaused = true;
++	thread.join();
++}
++
++
++void CGameServer::ResumeThread()
++{
++	threadPaused = false;
++	thread = spring::thread(std::bind(&CGameServer::UpdateLoop, this));
++}
++
++
+ void CGameServer::KickPlayer(int playerNum)
+ {
+ 	// only kick connected players
+diff --git a/rts/Net/GameServer.h b/rts/Net/GameServer.h
+index 234908dce399b86a4c7084453e78968087ea8bcd..7e0f3f07015776751574e1208327823e918f467b 100644
+--- a/rts/Net/GameServer.h
++++ b/rts/Net/GameServer.h
+@@ -89,6 +89,10 @@ public:
+ 
+ 	void CreateNewFrame(bool fromServerThread, bool fixedFrameTime);
+ 
++	/// Ends the server's thread between two updates, and starts it again
++	void PauseThread();
++	void ResumeThread();
++
+ 	void SetGamePausable(const bool arg);
+ 	void SetReloading(const bool arg) { reloadingServer = arg; }
+ 
+@@ -300,6 +304,7 @@ private:
+ 	std::atomic<bool> generatedGameID{false};
+ 	std::atomic<bool> reloadingServer{false};
+ 	std::atomic<bool> quitServer{false};
++	std::atomic<bool> threadPaused{false};
+ 
+ 	union {
+ 		unsigned char charArray[16];
 diff --git a/rts/Rendering/GL/RenderBuffers.h b/rts/Rendering/GL/RenderBuffers.h
 index 22faf54167615893b3e521f5c062c1620949932d..70fa5f135cf4082f315ef04fa09af2393fdfc634 100644
 --- a/rts/Rendering/GL/RenderBuffers.h
@@ -1021,11 +1078,456 @@ index fd0467538e647a1bb23b2554a04622cf3b210989..e771450781d107048cd62b91f54490da
              }
              tmpNodesStore.reserve(tmpNodeStoreInitialReserve);
              ResetQueue();
+diff --git a/rts/System/Main.cpp b/rts/System/Main.cpp
+index 0ef31d883b96deacb0f84a353e16bb983090583c..233bb4fc67a5747a5e2a41ec62e83a0432be546b 100644
+--- a/rts/System/Main.cpp
++++ b/rts/System/Main.cpp
+@@ -46,6 +46,10 @@ int Run(int argc, char* argv[])
+ 	Threading::SetMainThread();
+ 
+ 	LOG("%s: thread affinity %x", __func__, Threading::GetAffinity());
++#ifdef __EMSCRIPTEN__
++	// not on the stack: it outlives this thread's frames in a snapshot (Platform/Wasm/Snapshot.h)
++	static
++#endif
+ 	SpringApp app(argc, argv);
+ 	LOG("%s: thread affinity %x", __func__, Threading::GetAffinity());
+ 	return (app.Run());
+diff --git a/rts/System/Misc/SpringTime.h b/rts/System/Misc/SpringTime.h
+index 7cc5be1abd0837094a974195f13a04e6852a421f..bb2341765db3f075a98b442bd06e02fe4c1d6b3a 100644
+--- a/rts/System/Misc/SpringTime.h
++++ b/rts/System/Misc/SpringTime.h
+@@ -99,6 +99,9 @@ public:
+ 
+ 	static void setstarttime(const spring_time t) { assert(xs == 0); xs = t.x; assert(xs != 0); }
+ 
++	// takes a pause out of the elapsed time
++	static void skiptime(const spring_time t) { xs += t.x; }
++
+ 	static spring_time fromNanoSecs (int64_t ns) { return spring_time_native(spring_clock::FromNanoSecs( ns)); }
+ 	static spring_time fromMicroSecs(int64_t us) { return spring_time_native(spring_clock::FromMicroSecs(us)); }
+ 	static spring_time fromMilliSecs(int64_t ms) { return spring_time_native(spring_clock::FromMilliSecs(ms)); }
+diff --git a/rts/System/Platform/Wasm/Snapshot.cpp b/rts/System/Platform/Wasm/Snapshot.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..6c4ce46b3f5ca348d0684bfdefd687e7de8a12b6
+--- /dev/null
++++ b/rts/System/Platform/Wasm/Snapshot.cpp
+@@ -0,0 +1,130 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++// Linear memory holds everything of the engine but its threads: each has a stack pointer and call
++// frames outside of it. So before a snapshot the engine ends every thread but its main one, whose
++// frames hold nothing of worth at the top of the main loop. In the new page a worker takes the
++// main thread's place (SnapshotThreads.c, Snapshot.js), starts the others again and enters
++// the main loop anew.
++//
++// The page asks with recoil_snapshot_request() on the runtime's thread, waits for the state
++// Resting and for the ended threads' workers to be gone, copies the memory, and may let the engine
++// go on with recoil_snapshot_continue().
++
++#include "Snapshot.h"
++
++#include <emscripten/emscripten.h>
++#include <emscripten/threading.h>
++
++#include <algorithm>
++#include <atomic>
++#include <cmath>
++#include <cstdint>
++#include <cstdlib>
++
++#include "Net/GameServer.h"
++#include "SnapshotThreads.h"
++#include "System/Misc/SpringTime.h"
++#include "System/Platform/Watchdog.h"
++#include "System/SpringApp.h"
++#include "System/Threading/ThreadPool.h"
++
++namespace {
++
++enum State : std::uint32_t { Running = 0, Requested = 1, Resting = 2 };
++
++std::atomic<std::uint32_t> state{Running};
++bool restored = false;
++
++SpringApp* springApp = nullptr;
++spring_time restingSince;
++int poolThreads = 0; // the main thread included, as the pool counts
++
++void EndThreads()
++{
++	if (gameServer != nullptr)
++		gameServer->PauseThread();
++
++	poolThreads = ThreadPool::GetNumThreads();
++	ThreadPool::SetThreadCount(1);
++	Watchdog::Pause();
++}
++
++void StartThreads()
++{
++	Watchdog::Resume();
++	ThreadPool::SetThreadCount(poolThreads);
++
++	if (gameServer != nullptr)
++		gameServer->ResumeThread();
++}
++
++void Rest()
++{
++	restingSince = spring_time::gettime();
++	state = Resting;
++	emscripten_futex_wake(&state, 1);
++
++	while (state == Resting)
++		emscripten_futex_wait(&state, Resting, INFINITY);
++}
++
++// The time spent in the snapshot, or resting, does not count: no timer sees it.
++void GoOn()
++{
++	spring_time::skiptime(spring_time::gettime() - restingSince);
++	StartThreads();
++}
++
++void* RunRestored(void*)
++{
++	recoil_threads_resume_engine();
++	GoOn();
++	std::exit(springApp->Run());
++}
++
++}
++
++namespace Snapshot {
++
++void AtLoopTop(SpringApp* app)
++{
++	if (state != Requested)
++		return;
++
++	springApp = app;
++	recoil_threads_keep_engine();
++	EndThreads();
++	Rest();
++	GoOn();
++}
++
++bool Restored() { return restored; }
++
++}
++
++extern "C" {
++
++EMSCRIPTEN_KEEPALIVE void recoil_snapshot_request()
++{
++	recoil_threads_keep_runtime();
++	state = Requested;
++}
++
++EMSCRIPTEN_KEEPALIVE int recoil_snapshot_resting() { return (state == Resting); }
++
++EMSCRIPTEN_KEEPALIVE void recoil_snapshot_continue()
++{
++	state = Running;
++	emscripten_futex_wake(&state, 1);
++}
++
++// In the new page: the pool gets `threads` threads, at most as many as it had.
++EMSCRIPTEN_KEEPALIVE void* recoil_snapshot_restored(int threads)
++{
++	restored = true;
++	poolThreads = std::min(poolThreads, std::max(threads, 1));
++	state = Running;
++	return reinterpret_cast<void*>(&RunRestored);
++}
++
++}
+diff --git a/rts/System/Platform/Wasm/Snapshot.h b/rts/System/Platform/Wasm/Snapshot.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..94a99ed9e647f79d5c4a797a45b0a4e497d24557
+--- /dev/null
++++ b/rts/System/Platform/Wasm/Snapshot.h
+@@ -0,0 +1,16 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++// A copy of the engine's memory, taken by the page while the engine rests at the top of its main
++// loop, from which another page goes on (Snapshot.cpp).
++
++#pragma once
++
++class SpringApp;
++
++namespace Snapshot {
++	// Each turn of the main loop: rests here if the page wants a snapshot.
++	void AtLoopTop(SpringApp* app);
++
++	// In a page that started from a snapshot: everything is initialised already.
++	bool Restored();
++}
+diff --git a/rts/System/Platform/Wasm/Snapshot.js b/rts/System/Platform/Wasm/Snapshot.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..4f43055dce391ce04c4a8f29bad0ea8024b0ad9d
+--- /dev/null
++++ b/rts/System/Platform/Wasm/Snapshot.js
+@@ -0,0 +1,51 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++// The page's side of a memory snapshot (Snapshot.cpp), for Emscripten's --js-library.
++//
++// To start from one, the page makes the engine with a wasmMemory that holds the snapshot and
++// noInitialRun, and in preRun, after its files are in place, calls resumeSnapshot(threads, prepare).
++// `prepare` runs once the standard streams are open, before the engine goes on.
++// Emscripten's start then writes no static data (the memory's own flag says that it is there);
++// the global constructors, which would, are left out here.
++
++addToLibrary({
++  // How many threads run besides the runtime's: 1, the engine's main one, once the others' workers
++  // are gone.
++  $snapshotThreads__deps: ['$PThread'],
++  $snapshotThreads: () => Object.keys(PThread.pthreads).length,
++
++  $resumeSnapshot__deps: ['$adoptSnapshot'],
++  $resumeSnapshot: (threads, prepare) => {
++    wasmExports = Object.assign({}, wasmExports);
++    wasmExports['__wasm_call_ctors'] = () => adoptSnapshot(threads, prepare);
++  },
++
++  $adoptSnapshot__internal: true,
++  $adoptSnapshot__deps: [
++    'emscripten_stack_init',
++    'emscripten_main_runtime_thread_id',
++    '_emscripten_thread_init',
++    '_emscripten_thread_mailbox_await',
++    '$stackRestore',
++    'recoil_threads_runtime_stack',
++    'recoil_threads_adopt_runtime',
++    'recoil_threads_prepare_engine',
++    'recoil_threads_engine',
++    'recoil_snapshot_restored',
++    '$spawnThread',
++    '$runtimeKeepalivePush',
++  ],
++  $adoptSnapshot: (threads, prepare) => {
++    var runtime = _emscripten_main_runtime_thread_id();
++    _emscripten_stack_init();
++    stackRestore(_recoil_threads_runtime_stack());
++    __emscripten_thread_init(runtime, !ENVIRONMENT_IS_WORKER, 1, 1, 0, 0);
++    _recoil_threads_adopt_runtime();
++    __emscripten_thread_mailbox_await(runtime);
++    prepare();
++    var startRoutine = _recoil_snapshot_restored(threads);
++    _recoil_threads_prepare_engine();
++    runtimeKeepalivePush();
++    spawnThread({startRoutine, arg: 0, pthread_ptr: _recoil_threads_engine(), transferList: []});
++  },
++});
+diff --git a/rts/System/Platform/Wasm/SnapshotThreads.c b/rts/System/Platform/Wasm/SnapshotThreads.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..ffe0eff49b5694d34255d5c7a2b57257de22ac89
+--- /dev/null
++++ b/rts/System/Platform/Wasm/SnapshotThreads.c
+@@ -0,0 +1,76 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++#include "SnapshotThreads.h"
++
++#include <emscripten/emscripten.h>
++#include <emscripten/stack.h>
++#include <emscripten/threading.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "pthread_impl.h" // Emscripten's musl
++
++// The linker's: points the calling thread at a block for its thread-local variables and writes
++// their initial values there.
++extern void __wasm_init_tls(void* block);
++
++static void* runtimeBlock;
++static uintptr_t runtimeStack; // the program's arguments lie above it
++static void* engineBlock;
++static pthread_t engineThread;
++static void* engineVariables; // a copy, while the engine's thread starts
++
++void recoil_threads_keep_runtime(void)
++{
++	runtimeBlock = __builtin_wasm_tls_base();
++	runtimeStack = emscripten_stack_get_current();
++}
++
++void recoil_threads_keep_engine(void)
++{
++	engineBlock = __builtin_wasm_tls_base();
++	engineThread = pthread_self();
++}
++
++EMSCRIPTEN_KEEPALIVE uintptr_t recoil_threads_runtime_stack(void)
++{
++	return runtimeStack;
++}
++
++EMSCRIPTEN_KEEPALIVE pthread_t recoil_threads_engine(void)
++{
++	return engineThread;
++}
++
++// In a new page, on the runtime's thread, before anything else runs there. No malloc: it has
++// thread-local variables of its own.
++EMSCRIPTEN_KEEPALIVE void recoil_threads_adopt_runtime(void)
++{
++	const size_t size = __builtin_wasm_tls_size();
++	char variables[size];
++
++	memcpy(variables, runtimeBlock, size);
++	__wasm_init_tls(runtimeBlock);
++	memcpy(runtimeBlock, variables, size);
++
++	// set again where this browser waits asynchronously (Atomics.waitAsync)
++	pthread_self()->waiting_async = 0;
++}
++
++// On the runtime's thread, before it starts a worker for the engine's thread.
++EMSCRIPTEN_KEEPALIVE void recoil_threads_prepare_engine(void)
++{
++	const size_t size = __builtin_wasm_tls_size();
++
++	engineVariables = malloc(size);
++	memcpy(engineVariables, engineBlock, size);
++	engineThread->tls_base = engineBlock; // where _emscripten_tls_init puts the initial values
++	engineThread->waiting_async = 0;
++}
++
++void recoil_threads_resume_engine(void)
++{
++	memcpy(engineBlock, engineVariables, __builtin_wasm_tls_size());
++	free(engineVariables);
++	engineVariables = NULL;
++}
+diff --git a/rts/System/Platform/Wasm/SnapshotThreads.h b/rts/System/Platform/Wasm/SnapshotThreads.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..034e40039f0dca0d8c7054c7273320ac2796fe10
+--- /dev/null
++++ b/rts/System/Platform/Wasm/SnapshotThreads.h
+@@ -0,0 +1,24 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++// What a memory snapshot needs of Emscripten's threads: in a new page, a thread of the snapshot
++// goes on with its old struct and thread-local variables.
++
++#pragma once
++
++#include <pthread.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++// On the thread itself, before the snapshot: remembers where its thread-local variables are.
++void recoil_threads_keep_runtime(void);
++void recoil_threads_keep_engine(void);
++
++// After the restore, on the engine's thread, first: gives it its thread-local variables back
++// (Emscripten starts every thread with fresh ones).
++void recoil_threads_resume_engine(void);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/rts/System/Platform/Watchdog.cpp b/rts/System/Platform/Watchdog.cpp
+index 39a794f899a188a132c1fda900f4f9bebaccad29..e63f889edf324607fbf56c082522e302c1057f84 100644
+--- a/rts/System/Platform/Watchdog.cpp
++++ b/rts/System/Platform/Watchdog.cpp
+@@ -436,4 +436,24 @@ namespace Watchdog
+ 			slot.Reset();
+ 		threadNumTable.clear();
+ 	}
++
++
++	void Pause()
++	{
++		if (!hangDetectorThread.joinable())
++			return;
++
++		hangDetectorThreadInterrupted = true;
++		hangDetectorThread.join();
++		hangDetectorThreadInterrupted = false;
++	}
++
++
++	void Resume()
++	{
++		if (!hangTimeout.isDuration())
++			return;
++
++		hangDetectorThread = spring::thread(&HangDetectorLoop);
++	}
+ }
+diff --git a/rts/System/Platform/Watchdog.h b/rts/System/Platform/Watchdog.h
+index 846d7e09aedcbab870342f9b899e4b0d2ead426c..e559f10befa9705d7760ef42690bc2bf34339af5 100644
+--- a/rts/System/Platform/Watchdog.h
++++ b/rts/System/Platform/Watchdog.h
+@@ -21,6 +21,10 @@ namespace Watchdog
+ 	void Install();
+ 	void Uninstall();
+ 
++	// Ends the watchdog's thread but keeps the registered threads, and starts it again
++	void Pause();
++	void Resume();
++
+ 	// Call this to reset the watchdog timer of the current thread
+ 	void ClearTimer(Threading::NativeThreadId* _threadId = nullptr, bool disable = false);
+ 	void ClearTimer(const WatchdogThreadnum num, bool disable = false);
+diff --git a/rts/System/SpringApp.cpp b/rts/System/SpringApp.cpp
+index 5c9f5abc6c83e161db7bb263d99d499cbfd49a8d..1d344b5dfa2e46c6587b49757c4666664772c60d 100644
+--- a/rts/System/SpringApp.cpp
++++ b/rts/System/SpringApp.cpp
+@@ -97,6 +97,9 @@
+ #include "System/Platform/CrashHandler.h"
+ #include "System/Platform/Threading.h"
+ #include "System/Platform/Watchdog.h"
++#ifdef __EMSCRIPTEN__
++#include "System/Platform/Wasm/Snapshot.h"
++#endif
+ #include "System/Sound/ISound.h"
+ #include "System/Sync/FPUCheck.h"
+ #include "System/Threading/ThreadPool.h"
+@@ -241,6 +244,11 @@ SpringApp::~SpringApp()
+  */
+ bool SpringApp::Init()
+ {
++	#ifdef __EMSCRIPTEN__
++	if (Snapshot::Restored())
++		return true;
++	#endif
++
+ 	SpringMath::Init();
+ 	LuaMemPool::InitStatic(configHandler->GetBool("UseLuaMemPools"));
+ 
+@@ -927,6 +935,9 @@ int SpringApp::Run()
+ 			spring::exitCode = spring::EXIT_CODE_NOINIT;
+ 
+ 		while (!gu->globalQuit) {
++			#ifdef __EMSCRIPTEN__
++			Snapshot::AtLoopTop(this);
++			#endif
+ 			Watchdog::ClearTimer(WDT_MAIN);
+ 			input.PushEvents();
+ 
 diff --git a/rts/build/cmake/Wasm/RecoilWasm.cmake b/rts/build/cmake/Wasm/RecoilWasm.cmake
-index 5112005ee0dbaa912b6b800f7e4c717fb96e50c0..addd7fe835b1b8e5815ab469b6fb608d1a553f3c 100644
+index 5112005ee0dbaa912b6b800f7e4c717fb96e50c0..3994d690fca3a38398a65fab5f0d3c26382f754a 100644
 --- a/rts/build/cmake/Wasm/RecoilWasm.cmake
 +++ b/rts/build/cmake/Wasm/RecoilWasm.cmake
-@@ -77,6 +77,8 @@ set(sources_engine_System_Threading_Wasm
+@@ -63,6 +63,8 @@ set(RECOIL_WASM_LINUX_DIR "${CMAKE_SOURCE_DIR}/rts/System/Platform/Linux")
+ set(sources_engine_System_Platform_Wasm
+ 	"${RECOIL_WASM_PLATFORM_DIR}/CrashHandler.cpp"
+ 	"${RECOIL_WASM_PLATFORM_DIR}/LibcStubs.cpp"
++	"${RECOIL_WASM_PLATFORM_DIR}/Snapshot.cpp"
++	"${RECOIL_WASM_PLATFORM_DIR}/SnapshotThreads.c"
+ 	"${RECOIL_WASM_LINUX_DIR}/Hardware.cpp"
+ 	"${RECOIL_WASM_LINUX_DIR}/MessageBox.cpp"
+ 	"${RECOIL_WASM_LINUX_DIR}/WindowManagerHelper.cpp"
+@@ -77,6 +79,8 @@ set(sources_engine_System_Threading_Wasm
  # - main() runs on a pthread, so the browser main thread (or node's) stays free.
  # - 128 MB at start (static data alone is ~40 MB), growable up to
  #   RECOIL_WASM_MAXIMUM_MEMORY.
@@ -1034,7 +1536,7 @@ index 5112005ee0dbaa912b6b800f7e4c717fb96e50c0..addd7fe835b1b8e5815ab469b6fb608d
  # - malloc aborts when memory runs out instead of returning NULL: a write
  #   through NULL does not trap in wasm, it overwrites static data.
  # - Emscripten's allocator, RECOIL_WASM_MALLOC. mimalloc is the default;
-@@ -93,6 +95,7 @@ set(RECOIL_WASM_LINK_FLAGS
+@@ -93,6 +97,7 @@ set(RECOIL_WASM_LINK_FLAGS
  	-sALLOW_MEMORY_GROWTH=1
  	-sINITIAL_MEMORY=128MB
  	-sMAXIMUM_MEMORY=${RECOIL_WASM_MAXIMUM_MEMORY}
@@ -1042,7 +1544,7 @@ index 5112005ee0dbaa912b6b800f7e4c717fb96e50c0..addd7fe835b1b8e5815ab469b6fb608d
  	-sSTACK_SIZE=8MB
  	-sDEFAULT_PTHREAD_STACK_SIZE=2MB
  	-sABORTING_MALLOC=1
-@@ -108,6 +111,9 @@ set(RECOIL_WASM_NODE_LINK_FLAGS -sNODERAWFS=1)
+@@ -108,13 +113,18 @@ set(RECOIL_WASM_NODE_LINK_FLAGS -sNODERAWFS=1)
  # read-only WORKERFS mount (read on demand from File objects, never copied into
  # wasm memory), the write directory in memory. wasmMemory is exported for the
  # page's memory figure.
@@ -1052,11 +1554,26 @@ index 5112005ee0dbaa912b6b800f7e4c717fb96e50c0..addd7fe835b1b8e5815ab469b6fb608d
  set(RECOIL_WASM_WEB_LINK_FLAGS
  	-sENVIRONMENT=web,worker
  	-sMODULARIZE=1
-@@ -115,6 +121,7 @@ set(RECOIL_WASM_WEB_LINK_FLAGS
+ 	-sEXPORT_ES6=1
  	-sEXPORT_NAME=createSpringHeadless
  	-lworkerfs.js
- 	-sEXPORTED_RUNTIME_METHODS=FS,WORKERFS,wasmMemory
+-	-sEXPORTED_RUNTIME_METHODS=FS,WORKERFS,wasmMemory
++	-sEXPORTED_RUNTIME_METHODS=FS,WORKERFS,wasmMemory,snapshotThreads,resumeSnapshot
++	"--js-library=${RECOIL_WASM_PLATFORM_DIR}/Snapshot.js"
 +	-sINCOMING_MODULE_JS_API=ENVIRONMENT,arguments,instantiateWasm,locateFile,noExitRuntime,noInitialRun,onAbort,onExit,onRuntimeInitialized,postRun,preInit,preRun,print,printErr,stderr,stdin,stdout,thisProgram,wasm,websocket,wasmMemory
  )
  if(RECOIL_WASM_ENV STREQUAL "web")
  	list(APPEND RECOIL_WASM_LINK_FLAGS ${RECOIL_WASM_WEB_LINK_FLAGS})
+@@ -206,3 +216,12 @@ function(recoil_wasm_link_static_ai)
+ 	target_link_libraries(engine-headless recoil_wasm_static_ai)
+ endfunction()
+ cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL recoil_wasm_link_static_ai)
++
++# SnapshotThreads.c reads Emscripten's thread struct, which only its own libc's headers declare.
++function(recoil_wasm_snapshot_includes)
++	set(lib "${EMSCRIPTEN_ROOT_PATH}/system/lib")
++	set_source_files_properties("${RECOIL_WASM_PLATFORM_DIR}/SnapshotThreads.c"
++		TARGET_DIRECTORY engine-headless PROPERTIES COMPILE_OPTIONS
++		"-I${lib}/libc/musl/src/internal;-I${lib}/libc/musl/src/include;-I${lib}/libc/musl/arch/emscripten;-I${lib}/pthread")
++endfunction()
++cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL recoil_wasm_snapshot_includes)

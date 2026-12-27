@@ -37,6 +37,12 @@ test("the fixed setup's script names its game and map and starts at once", () =>
     assert.ok(top.includes(entry), entry);
 });
 
+test("a seed makes the engine's random numbers the same in every game", () => {
+  assert.ok(entries(startScriptOf(withField({ seed: 7 }))).includes("FixedRNGSeed=7"));
+  assert.ok(!startScriptOf(FIXED_SETUP).includes("FixedRNGSeed"));
+  assert.throws(() => checkedSetup(withField({ seed: 0 })), /seed: 0/);
+});
+
 test("the player plays team 0 with their faction, the AI team 1 with its own", () => {
   const script = startScriptOf(withField({ faction: "Cortex", ais: [ai({ faction: "Armada" })] }));
   assert.deepEqual(entries(script, "team0"), ["allyteam=0", "teamleader=0", "side=Cortex"]);

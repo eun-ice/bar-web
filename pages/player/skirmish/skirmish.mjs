@@ -4,7 +4,6 @@
 import {
   AnswerChannel,
   CommandChannel,
-  DEFAULT_PRESET,
   preset,
   UiChannelReader,
 } from "../../../renderer/ts/scene/dist/index.js";
@@ -13,8 +12,6 @@ import { readSite } from "../../shared/site-config.mjs";
 import { clock } from "../../ui/clock.mjs";
 import { noteStep, sampling, track } from "../../usage/track.mjs";
 import { startOfBarConfig, watchBarConfig } from "../barui/bar-config.mjs";
-import { detectLayout } from "../barui/keyboard-layout.mjs";
-import { ADMITTED_PANELS } from "../barui/luaui-barui.mjs";
 import { startQuality } from "../barui/option-settings.mjs";
 import { resetPageSettings } from "../barui/reset-settings.mjs";
 import { mirrorToWindow } from "../barui/window-mirror.mjs";
@@ -35,7 +32,7 @@ import { nameOfGame, playerNameOf, watchSync } from "../spectate/sync-warning.mj
 import { spectatorNames } from "../ui/engine-chat.mjs";
 import { mountLoadRoom, reportingLoad } from "../ui/load-room.mjs";
 import { mountLoadScreen } from "../ui/load-screen.mjs";
-import { MENU_BUTTONS, phoneBarSettings, phonePanels, startPreset } from "../ui/phone-defaults.mjs";
+import { MENU_BUTTONS } from "../ui/phone-defaults.mjs";
 import { focusClear } from "../viewer/clear-view.mjs";
 import { createViewer, startRendering } from "../viewer/create-viewer.mjs";
 import { deadline } from "../viewer/deadline.mjs";
@@ -47,7 +44,6 @@ import { loadTimeline, markOnce } from "../viewer/load-timeline.mjs";
 import { showMapBackdrop } from "../viewer/map-backdrop.mjs";
 import { loadMapTexture } from "../viewer/map-texture.mjs";
 import { enableDecals, enableModels, iconAssets } from "../viewer/model-assets.mjs";
-import { viewerSettings } from "../viewer/options.mjs";
 import { pageReads } from "../viewer/page-reads.mjs";
 import { rendererMissing, stopUndrawn } from "../viewer/renderer-missing.mjs";
 import { checkOrder } from "../viewer/skirmish-check.mjs";
@@ -82,46 +78,11 @@ import { battleOutlines, PLAYER_ALLY_TEAM, PLAYER_TEAM, startOutlines } from "./
 import { bottomOfLabels, mountSpeedControl } from "./speed-control.mjs";
 import { isDuel, teamNames } from "./team-names.mjs";
 import { gameSeconds, trackEnd, trackLoaded, trackProgress, trackStart } from "./usage-events.mjs";
+import { barDefaults, presetNow, screenNow, workerRequest } from "./worker-request.mjs";
 
 const STATUS_MS = 250;
 const OUTCOME_MS = 500;
 const COMMANDER_VIEW = 450; // elmos the camera spans over the commander at the start
-const LUA_UI = "barui";
-
-function workerRequest(
-  manifestUrl,
-  options,
-  { setup, net, source, origins, arch, hostRoom },
-  start,
-) {
-  const settings = { ...start.config, ...viewerSettings({ luaUI: LUA_UI }) };
-  return {
-    manifest: manifestUrl,
-    arch,
-    phone: screenNow().coarse,
-    source: net?.source ?? source,
-    origins,
-    ...(net ? net.request : { setup }),
-    ...(hostRoom ? { hostRoom } : {}),
-    defaultSettings: settings,
-    luaUI: LUA_UI,
-    uiOptions: {
-      profile: options.uiProfile,
-      panels:
-        options.uiPanels ??
-        phonePanels(
-          screenNow().coarse,
-          ADMITTED_PANELS.map((p) => p.file),
-        ),
-      settingFiles: start.files,
-      probes: false, // order probes would move the player's units
-    },
-    placeStart: !options.autoReady,
-    workers: options.workers,
-    background: options.background,
-    memoryCensus: options.memory,
-  };
-}
 
 function showLoading(status, run) {
   return setInterval(() => {
@@ -500,23 +461,6 @@ function watchNetSync(run) {
     leave: () => quitGame(run),
   });
   run.onLog = reportConnect(run.net.online, run.sync.lines);
-}
-
-const screenNow = () => ({
-  coarse: globalThis.matchMedia?.("(pointer: coarse)").matches === true,
-  width: innerWidth,
-  height: innerHeight,
-});
-const presetNow = () => startPreset(screenNow().coarse, DEFAULT_PRESET);
-
-// What BAR's settings start from where nothing is kept.
-async function barDefaults() {
-  const layout = await detectLayout();
-  return {
-    graphicsPreset: presetNow(),
-    ...(layout && { KeyboardLayout: layout }),
-    ...phoneBarSettings(screenNow()),
-  };
 }
 
 // For a game on BAR's server, the engine stopping is a disconnect.
