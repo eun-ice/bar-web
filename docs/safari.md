@@ -25,13 +25,13 @@ host as in `BAR_WEB_HOST_CDP`).
 
 ## 1. The engine packages: `scripts/build-local-engine.sh`
 
-Builds the site's two engine packages (the default engine and the one with BARb) exactly as the
+Builds the site's engine packages (the default engine, the one with BARb and the light one) exactly as the
 deploy does (`scripts/build-site-engine.sh`: the engine source made from this checkout's patch
 series, wasm64 and wasm32 built from that one source, one package carrying both), in a kept work
 folder (`$BAR_WEB_ROOT/builds/live<version>/site-work`), under the heavy lock and niced. Prints the
-two package folders. An unchanged checkout rebuilds nothing (ninja, ccache) and prints the same
+package folders. An unchanged checkout rebuilds nothing (ninja, ccache) and prints the same
 packages (a package of the same contents is kept, not made again); a change to `engine/` relinks
-(a minute or two per build, four builds). The first build in an empty work folder takes about an
+(a minute or two per build, six builds). The first build in an empty work folder takes about an
 hour.
 
 Why not `scripts/package-engine.sh --wasm32` on the kept builds: the kept `wasm64-web` and
@@ -50,7 +50,7 @@ Builds the site of this checkout with those packages and serves it as `check-sit
 on 8351 that holds only the packages and stands in for the published data host (every other file
 is asked of it and cached in `$BAR_WEB_ROOT/cache/local-site/upstream`). Prints the skirmish's
 address, then serves until stopped (Ctrl-C, or `kill` of the script's PID). `--packages DEFAULT
-BARB` skips the build step; `--port N` moves both ports.
+BARB LIGHT` skips the build step; `--port N` moves both ports.
 
 The Mac opens `http://127.0.0.1:8350/...` as it is when the two ports are forwarded to it (a
 virtual machine's tool usually does that; between two machines, `ssh -L` for both ports), and

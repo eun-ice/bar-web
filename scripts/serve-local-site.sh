@@ -4,10 +4,10 @@
 # published one, and the built site, as check-site.sh --engine-data. Fixed ports keep the
 # browser's cache warm. Prints the skirmish page's address (docs/safari.md).
 #
-# Usage: scripts/serve-local-site.sh [--port N] [--upstream URL] [--packages DEFAULT BARB]
+# Usage: scripts/serve-local-site.sh [--port N] [--upstream URL] [--packages DEFAULT BARB LIGHT]
 #   --port N        the site's port (default 8350); the data host is on N+1
 #   --upstream URL  the data host the game content comes from (default https://bar-data.snowtarn.dev/)
-#   --packages DEFAULT BARB  the two package folders (default: built by scripts/build-local-engine.sh)
+#   --packages DEFAULT BARB LIGHT  the package folders (default: built by scripts/build-local-engine.sh)
 #   LOCAL_SITE_DIR  where the site and data are made afresh (default $BAR_WEB_ROOT/runs/local-site)
 
 set -euo pipefail
@@ -20,7 +20,7 @@ PACKAGES=()
 SERVER_PIDS=()
 
 usage() {
-  die "usage: $0 [--port N] [--upstream URL] [--packages DEFAULT BARB]"
+  die "usage: $0 [--port N] [--upstream URL] [--packages DEFAULT BARB LIGHT]"
 }
 
 parse_args() {
@@ -28,7 +28,7 @@ parse_args() {
     case $1 in
       --port) PORT=${2:-}; shift 2 ;;
       --upstream) UPSTREAM=${2:-}; shift 2 ;;
-      --packages) PACKAGES=("${2:-}" "${3:-}"); shift 3 ;;
+      --packages) (($# >= 4)) || usage; PACKAGES=("${@:2:3}"); shift 4 ;;
       *) usage ;;
     esac
   done
@@ -36,7 +36,7 @@ parse_args() {
 }
 
 packages() {
-  if ((${#PACKAGES[@]} == 2)); then
+  if ((${#PACKAGES[@]} > 0)); then
     printf '%s\n' "${PACKAGES[@]}"
   else
     "$SCRIPTS/build-local-engine.sh"

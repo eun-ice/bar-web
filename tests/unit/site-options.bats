@@ -159,3 +159,9 @@ EOF
   SITE=two run build_engine_site http://data --engine http://data/e/
   [ "$output" = "--from-build $SITE_BUILD --data http://data/ --online --out two" ]
 }
+
+@test "serve-local-site.sh takes three package folders or none" {
+  refused "usage:" "$SCRIPTS/serve-local-site.sh" --packages default barb
+  LOCAL_SITE_DIR="$BATS_TEST_TMPDIR/site" refused "a is not an engine package" \
+    "$SCRIPTS/serve-local-site.sh" --packages a b c
+}
