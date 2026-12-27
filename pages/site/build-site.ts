@@ -187,10 +187,11 @@ async function siteEngines(
   if (build.engines.length === 0) return undefined;
   const configured = (engine: BuildEngine) => configuredEngine(out, engine, sources, fetchFn);
   const versions = await Promise.all(
-    build.engines.map(async ({ version, build: engine, barb }) => ({
+    build.engines.map(async ({ version, build: engine, barb, light }) => ({
       version,
       ...(await configured(engine)),
       ...(barb ? { barb: await configured(barb) } : {}),
+      ...(light ? { light: await configured(light) } : {}),
     })),
   );
   return { ...(build.defaultEngine ? { default: build.defaultEngine } : {}), versions };
@@ -336,7 +337,7 @@ export function checkFileRules(root: string) {
 }
 
 const USAGE =
-  "usage: build-site.ts [--build-only | --from-build DIR] --data URL [--data URL...] --out DIR [--maps DIR] [--engine URL... [--engine-barb URL...]] [--feedback URL] [--conversions PATH] [--finer-models URL] [--source URL] [--events URL] [--views URL] [--web-analytics TOKEN] [--indexable ORIGIN] [--online]";
+  "usage: build-site.ts [--build-only | --from-build DIR] --data URL [--data URL...] --out DIR [--maps DIR] [--engine URL... [--engine-barb URL...] [--engine-light URL...]] [--feedback URL] [--conversions PATH] [--finer-models URL] [--source URL] [--events URL] [--views URL] [--web-analytics TOKEN] [--indexable ORIGIN] [--online]";
 
 function parsed() {
   return parseArgs({
@@ -348,6 +349,7 @@ function parsed() {
       maps: { type: "string" },
       engine: { type: "string", multiple: true },
       "engine-barb": { type: "string", multiple: true },
+      "engine-light": { type: "string", multiple: true },
       feedback: { type: "string" },
       conversions: { type: "string" },
       "finer-models": { type: "string" },
@@ -366,7 +368,11 @@ async function main() {
   if (!values.out) throw new Error(USAGE);
   const repo = resolve(import.meta.dirname, "../..");
   const out = resolve(values.out);
-  const builds = { builds: values.engine, barbs: values["engine-barb"] };
+  const builds = {
+    builds: values.engine,
+    barbs: values["engine-barb"],
+    lights: values["engine-light"],
+  };
   if (values["build-only"]) {
     const build = await makeBuild(repo, out, builds);
     console.log(build.id);

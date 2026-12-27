@@ -98,6 +98,7 @@ function workerRequest(
   return {
     manifest: manifestUrl,
     arch,
+    phone: screenNow().coarse,
     source: net?.source ?? source,
     origins,
     ...(net ? net.request : { setup }),

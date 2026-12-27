@@ -45,6 +45,12 @@ export function framedLobby(win = globalThis) {
 
 export const handedGame = (params, win = globalThis) => handedOver(params, win)?.game ?? null;
 
+// Whether the handed game is on BAR's server, not in a room by link.
+export function onLobby(params, win = globalThis) {
+  const game = handedGame(params, win);
+  return game !== null && game.byLink !== true;
+}
+
 export const workerHandover = ({ script, battle, shownName }) => ({
   script,
   battle,

@@ -11,7 +11,7 @@
 import { allowedAddress, allowedOrigins, ownOrigin } from "../../shared/own-address.mjs";
 import { pageAddress, pagesOf } from "../../shared/page-addresses.mjs";
 import { readSite } from "../../shared/site-config.mjs";
-import { askedEngine } from "../../shared/site-engines.mjs";
+import { askedEngine, engineBuild } from "../../shared/site-engines.mjs";
 import { browserStorage } from "../../shared/storage.mjs";
 import { archParam, engineArch, engineDevice, WASM32 } from "../../ui/engine-support.mjs";
 import { pageFeedback } from "../../ui/page-feedback.mjs";
@@ -25,7 +25,7 @@ import { gameStore } from "../history/game-store.mjs";
 import { requestAddresses } from "../replay/entry.mjs";
 import { keepStorage } from "../replay/keep-storage.mjs";
 import { sourceFromParams } from "../replay/source-param.mjs";
-import { requireSameRelease } from "../spectate/handover.mjs";
+import { onLobby, requireSameRelease } from "../spectate/handover.mjs";
 import { keptName } from "../spectate/player-name.mjs";
 import { roomSetupAddress } from "../spectate/room-setup.mjs";
 import { playerNameOf } from "../spectate/sync-warning.mjs";
@@ -70,7 +70,7 @@ async function pageAddresses(here = location.href) {
   const site = await readSite(here);
   const own = (what) => ({ origins: ownOrigin(here), shape: "json", what });
   const asked = params.get("engine");
-  const engine = askedEngine(site, asked);
+  const engine = engineBuild(askedEngine(site, asked), { lobby: onLobby(params) });
   if (site.engine && !engine) throw new PageProblem("engineVersion", { detail: asked });
   const manifest = allowedAddress(
     params.get("manifest") ?? engine?.manifest ?? "/manifest.json",

@@ -58,6 +58,13 @@ test("the engine may name a second build, the one with BARb, with its manifest",
   );
 });
 
+test("the engine may name its light engine, with its manifest", () => {
+  const light = { build: "https://d.example/engine/l/", manifest: "/engine/l/manifest.json" };
+  const engine = withVersion({ light });
+  assert.equal(problem({ engine }), null);
+  assert.ok(namedOrigins({ engine }).includes("https://d.example"));
+});
+
 test("the engines are one per version, newest first, and at least one", () => {
   const second = { ...ENGINE_VERSION, version: "2026.11.10" };
   assert.equal(problem({ engine: { ...ENGINE, versions: [second, ENGINE_VERSION] } }), null);

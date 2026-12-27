@@ -86,6 +86,12 @@ test("the engines are by version, newest first, each with the BARb engine of its
   );
 });
 
+test("a version's light engine stands beside its engine", () => {
+  const versions = engineVersionsOf([fetched("2026.09.03")], [], [fetched("2026.09.03", "light")]);
+  assert.equal(versions[0]?.engine.manifest.id, "2026.09.03");
+  assert.equal(versions[0]?.light?.manifest.id, "light");
+});
+
 // A repository whose engine/default-version.txt names `version`.
 function repoWithDefault(version: string): string {
   const repo = mkdtempSync(join(tmpdir(), "default-engine-"));
@@ -102,13 +108,17 @@ test("the build's default engine is the repository's, when the build has its eng
   assert.equal(defaultEngineOf(repoWithDefault("2026.10.01"), engines), undefined);
 });
 
-test("two engines of one version, or a BARb engine without its version's, are refused", () => {
+test("two engines of one version, or a BARb or light engine without its version's, are refused", () => {
   assert.throws(
     () => engineVersionsOf([fetched("2026.09.03"), fetched("2026.09.03", "b")], []),
     /two engines/,
   );
   assert.throws(
     () => engineVersionsOf([fetched("2026.09.03")], [fetched("2026.11.10")]),
+    /its version/,
+  );
+  assert.throws(
+    () => engineVersionsOf([fetched("2026.09.03")], [], [fetched("2026.11.10")]),
     /its version/,
   );
 });

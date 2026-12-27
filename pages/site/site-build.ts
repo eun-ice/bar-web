@@ -53,19 +53,22 @@ export interface BuildEngineVersion {
   version: string;
   build: BuildEngine;
   barb?: BuildEngine;
+  light?: BuildEngine;
 }
 
 // One stored engine per supported version, and beside some the build with BARb linked, which only
-// a skirmish against BARb loads.
+// a game against BARb loads, and the light engine, which the games outside BAR's lobby run.
 export interface EngineBuilds {
   builds?: string[];
   barbs?: string[];
+  lights?: string[];
 }
 
 export interface FetchedVersion {
   version: string;
   engine: FetchedEngine;
   barb?: FetchedEngine;
+  light?: FetchedEngine;
 }
 
 const NEUTRAL_DATA = "https://data.invalid/";
@@ -111,11 +114,17 @@ export async function bundlePages(repo: string, workerSalt: (path: string) => st
   return { files, maps: laidOut(bundler.maps), pages, card };
 }
 
-const BARB_ALONE = "an engine with BARb needs the engine of its version too";
+// What a version may have beside its engine.
+const VARIANTS = { barb: "engine with BARb", light: "light engine" };
+type Variant = keyof typeof VARIANTS;
 
-export function checkEngineBuilds(builds: EngineBuilds) {
-  if ((builds.barbs?.length ?? 0) > 0 && (builds.builds?.length ?? 0) === 0)
-    throw new Error(BARB_ALONE);
+const alone = (variant: Variant) =>
+  new Error(`the ${VARIANTS[variant]} needs the engine of its version too`);
+
+export function checkEngineBuilds({ builds = [], barbs = [], lights = [] }: EngineBuilds) {
+  if (builds.length > 0) return;
+  if (barbs.length > 0) throw alone("barb");
+  if (lights.length > 0) throw alone("light");
 }
 
 const fetchedEngines = (builds: string[] = []) =>
@@ -124,6 +133,7 @@ const fetchedEngines = (builds: string[] = []) =>
 export function engineVersionsOf(
   engines: FetchedEngine[],
   barbs: FetchedEngine[],
+  lights: FetchedEngine[] = [],
 ): FetchedVersion[] {
   const byVersion = new Map<string, FetchedVersion>();
   for (const engine of engines) {
@@ -131,12 +141,14 @@ export function engineVersionsOf(
     if (byVersion.has(version)) throw new Error(`two engines of version ${version}`);
     byVersion.set(version, { version, engine });
   }
-  for (const barb of barbs) {
-    const entry = byVersion.get(barb.manifest.engineVersion);
-    if (!entry) throw new Error(BARB_ALONE);
-    if (entry.barb) throw new Error(`two engines with BARb of version ${entry.version}`);
-    entry.barb = barb;
-  }
+  const addVariant = (variant: Variant, engine: FetchedEngine) => {
+    const entry = byVersion.get(engine.manifest.engineVersion);
+    if (!entry) throw alone(variant);
+    if (entry[variant]) throw new Error(`${VARIANTS[variant]} twice for version ${entry.version}`);
+    entry[variant] = engine;
+  };
+  for (const barb of barbs) addVariant("barb", barb);
+  for (const light of lights) addVariant("light", light);
   const newest = newestFirst([...byVersion.keys()]);
   return newest.map((version) => byVersion.get(version) as FetchedVersion);
 }
@@ -147,30 +159,33 @@ const neutralEntry = (engine: FetchedEngine): WrittenEngine => ({
 });
 
 function neutralEnginePolicy(versions: FetchedVersion[]): string {
-  const named = versions.map(({ version, engine, barb }) => ({
+  const named = versions.map(({ version, engine, barb, light }) => ({
     version,
     ...neutralEntry(engine),
     ...(barb ? { barb: neutralEntry(barb) } : {}),
+    ...(light ? { light: neutralEntry(light) } : {}),
   }));
   return enginePolicy(neutralConfig({ versions: named }));
 }
 
 async function writeEngines(site: string, builds: EngineBuilds): Promise<BuildEngineVersion[]> {
-  const [engines, barbs] = await Promise.all([
+  const [engines, barbs, lights] = await Promise.all([
     fetchedEngines(builds.builds),
     fetchedEngines(builds.barbs),
+    fetchedEngines(builds.lights),
   ]);
-  const versions = engineVersionsOf(engines, barbs);
+  const versions = engineVersionsOf(engines, barbs, lights);
   if (versions.length === 0) return [];
   const policy = neutralEnginePolicy(versions);
   const written = (f: FetchedEngine) => ({
     stored: f.manifest,
     manifest: writeEngineScripts(site, f, policy),
   });
-  return versions.map(({ version, engine, barb }) => ({
+  return versions.map(({ version, engine, barb, light }) => ({
     version,
     build: written(engine),
     ...(barb ? { barb: written(barb) } : {}),
+    ...(light ? { light: written(light) } : {}),
   }));
 }
 
@@ -218,7 +233,11 @@ export async function makeBuild(
   const { files, maps, pages, card } = await bundlePages(repo, workerPolicy(neutralConfig()));
   writeAll(site, files);
   writeAll(join(out, BUILD_MAPS), maps);
-  const ids = engines.map(({ build, barb }) => [build.stored.id, barb?.stored.id ?? null]);
+  const ids = engines.map(({ build, barb, light }) => [
+    build.stored.id,
+    barb?.stored.id ?? null,
+    light?.stored.id ?? null,
+  ]);
   const defaultEngine = defaultEngineOf(repo, engines);
   const build = {
     format: BUILD_FORMAT,

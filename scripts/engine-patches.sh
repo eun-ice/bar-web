@@ -22,6 +22,9 @@
 #       submodule's changes between the commit the tag pins and the commit the
 #       branch pins. The clone needs the tag, the branch and both submodules'
 #       fork commits.
+#   export-light <engine clone> <base> <branch>
+#       Write the version's light patch (engine/light/<version>/recoil.patch) from <branch>, on
+#       top of <base>, a commit with the version's own series applied.
 #   check [--fork BRANCH] <engine clone>
 #       Apply each patch to the pinned commit's tree in a temporary index (no
 #       checkout); fails when one no longer applies. With --fork, also prove that
@@ -29,7 +32,9 @@
 #       (except .gitmodules and the submodule pointers) and each submodule at
 #       the commit the branch pins (BARb's series has no fork: only applied).
 #   ENGINE_VERSION=...       the engine version (scripts/engine-versions.sh; default: engine/default-version.txt)
+#   ENGINE_EDITION=light     apply and check take the version's light patch too, after its series
 #   ENGINE_PATCHES_DIR=...   the series' folder (default engine/versions/<version>)
+#   LIGHT_PATCHES_DIR=...    the light patch's folder (default engine/light/<version>)
 #   BARB_PATCHES_DIR=...     BARb's series' folder (default engine/barb/<version>; BARb is
 #                            left alone when it holds no barb.patch)
 
@@ -47,7 +52,7 @@ BARB=AI/Skirmish/BARb
 SUBMODULE_PATHS=(.gitmodules "${SUBMODULES[@]}" "$BARB")
 
 usage() {
-  die "usage: $0 apply <engine checkout> | export <engine clone> [branch] | check [--fork BRANCH] <engine clone>"
+  die "usage: $0 apply <engine checkout> | export <engine clone> [branch] | export-light <engine clone> <base> <branch> | check [--fork BRANCH] <engine clone>"
 }
 
 has_barb_patch() {
@@ -69,7 +74,9 @@ patched_submodules() {
 
 # "<path in the engine checkout> <patch file>...", the superproject first.
 patch_targets() {
-  echo ". $PATCHES_DIR/recoil.patch"
+  local light=
+  ! light_edition || light=$(light_patch)
+  echo ". $PATCHES_DIR/recoil.patch${light:+ $light}"
   echo "rts/lib/streflop $PATCHES_DIR/streflop.patch"
   echo "tools/pr-downloader $PATCHES_DIR/pr-downloader.patch"
   if has_barb_patch; then echo "$BARB $(barb_patches)"; fi
@@ -127,16 +134,22 @@ cmd_apply() {
 # --- export
 
 header() {
-  printf '# %s: %s..%s\n# Written by scripts/engine-patches.sh export; applied by scripts/engine-patches.sh apply.\n\n' "$@"
+  printf '# %s: %s..%s\n# Written by scripts/engine-patches.sh %s; applied by scripts/engine-patches.sh apply.\n\n' \
+    "$1" "$2" "$3" "${4:-export}"
 }
 
-superproject_patch() {
+# The superproject's changes from $2 to $3 in clone $1, without what the submodules' patches hold.
+superproject_diff() {
   local clone=$1 base=$2 branch=$3 excludes=() path
   for path in "${SUBMODULE_PATHS[@]}"; do
     excludes+=(":(exclude)$path")
   done
-  header recoil "$(upstream_value tag)" "$branch"
   git -C "$clone" diff --binary --full-index --no-color "$base" "$branch" -- . "${excludes[@]}"
+}
+
+superproject_patch() {
+  header recoil "$(upstream_value tag)" "$3"
+  superproject_diff "$@"
 }
 
 submodule_patch() {
@@ -155,6 +168,18 @@ cmd_export() {
   submodule_patch "$clone" "$base" "$branch" rts/lib/streflop >"$PATCHES_DIR/streflop.patch"
   submodule_patch "$clone" "$base" "$branch" tools/pr-downloader >"$PATCHES_DIR/pr-downloader.patch"
   log "wrote the patches from $branch ($(git -C "$clone" rev-parse --short "$branch"))"
+}
+
+cmd_export_light() {
+  (($# == 3)) || usage
+  local clone=$1 base=$2 branch=$3 patch
+  patch=$(light_patch)
+  mkdir -p "$(dirname "$patch")"
+  {
+    header recoil "$(upstream_value tag) with its series" "$branch" export-light
+    superproject_diff "$clone" "$base" "$branch"
+  } >"$patch"
+  log "wrote the light patch from $branch ($(git -C "$clone" rev-parse --short "$branch"))"
 }
 
 # --- check
@@ -232,6 +257,7 @@ main() {
   case $command in
     apply) cmd_apply "$@" ;;
     export) cmd_export "$@" ;;
+    export-light) cmd_export_light "$@" ;;
     check) cmd_check "$@" ;;
     *) usage ;;
   esac

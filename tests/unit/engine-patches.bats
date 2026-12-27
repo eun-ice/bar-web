@@ -57,6 +57,20 @@ setup() {
   [[ $output == *"streflop.patch on rts/lib/streflop equals seams"* ]]
 }
 
+@test "the light patch, written from a branch on top of the series, applies after it" {
+  "$SCRIPTS/engine-patches.sh" export "$ENGINE" seams
+  git_quiet -C "$ENGINE" checkout -b light seams
+  echo light >>"$ENGINE/file.txt"
+  git_quiet -C "$ENGINE" commit -am light
+  export LIGHT_PATCHES_DIR="$BATS_TEST_TMPDIR/light"
+  "$SCRIPTS/engine-patches.sh" export-light "$ENGINE" seams light
+  git_quiet -C "$ENGINE" checkout 1.0
+  git_quiet -C "$ENGINE" submodule update
+  ENGINE_EDITION=light run "$SCRIPTS/engine-patches.sh" apply "$ENGINE"
+  [ "$status" -eq 0 ]
+  [ "$(tail -n 2 "$ENGINE/file.txt" | xargs)" == "seam light" ]
+}
+
 @test "the series applies to a checkout of the tag, new files tracked" {
   "$SCRIPTS/engine-patches.sh" export "$ENGINE" seams
   run "$SCRIPTS/engine-patches.sh" apply "$ENGINE"

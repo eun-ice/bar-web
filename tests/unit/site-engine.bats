@@ -57,6 +57,20 @@ change() {
   [ "$("$CHECKOUT/scripts/engine-key.sh" --barb)" == "$("$CHECKOUT/scripts/engine-key.sh")-barb" ]
 }
 
+@test "the light engine's patch changes its key alone, which ends in -light" {
+  key_checkout
+  mkdir -p "$CHECKOUT/engine/light/2026.09.03"
+  echo a >"$CHECKOUT/engine/light/2026.09.03/recoil.patch"
+  git -C "$CHECKOUT" add -A
+  local own light
+  own=$("$CHECKOUT/scripts/engine-key.sh")
+  light=$("$CHECKOUT/scripts/engine-key.sh" --light)
+  [[ $light =~ ^2026\.09\.03-i17-[0-9a-f]{16}-light$ ]]
+  change engine/light/2026.09.03/recoil.patch
+  [ "$("$CHECKOUT/scripts/engine-key.sh")" == "$own" ]
+  [ "$("$CHECKOUT/scripts/engine-key.sh" --light)" != "$light" ]
+}
+
 @test "the key takes no other argument" {
   run "$SCRIPTS/engine-key.sh" --other
   [ "$status" -ne 0 ]

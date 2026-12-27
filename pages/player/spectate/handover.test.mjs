@@ -4,6 +4,7 @@ import {
   contentBase,
   handedGame,
   handedOver,
+  onLobby,
   reportConnect,
   requireSameRelease,
   withContentOrigin,
@@ -45,6 +46,13 @@ test("with net=parent outside the online page's frame the page refuses", () => {
     },
   };
   assert.throws(() => handedOver(params("net=parent"), foreign), /frame/);
+});
+
+test("a handed game is on BAR's lobby unless it is a room by link", () => {
+  const framedGame = (game) => framed({ game: { ...GAME, ...game } });
+  assert.equal(onLobby(params("net=parent"), framedGame({})), true);
+  assert.equal(onLobby(params("net=parent"), framedGame({ byLink: true })), false);
+  assert.equal(onLobby(params("ai=BARb"), framedGame({})), false);
 });
 
 test("the content's origin is allowed with a hand-over only", () => {

@@ -10,7 +10,9 @@ import { compareVersions } from "./site-engines.mjs";
  * @property {string} build    where the engine's build is stored (a folder at the data host)
  * @property {string} manifest the engine page's manifest (a path on the site)
  * @property {{build: string, manifest: string}} [barb]  the engine build with BARb linked,
- *                             which a skirmish against BARb loads instead
+ *                             which a game against BARb loads instead
+ * @property {{build: string, manifest: string}} [light]  the light engine of the version, which
+ *                             every game outside BAR's lobby runs (shared/site-engines.mjs)
  */
 
 /**
@@ -187,6 +189,8 @@ const ADDRESSES = {
   "engine.index": served,
   "engine.barb.build": folder(served),
   "engine.barb.manifest": sitePath,
+  "engine.light.build": folder(served),
+  "engine.light.manifest": sitePath,
   feedback: either(sitePath, https),
   conversions: sitePath,
   finerModels: folder(served),
@@ -223,6 +227,13 @@ const FIELDS = object(
                   {
                     build: ADDRESSES["engine.barb.build"],
                     manifest: ADDRESSES["engine.barb.manifest"],
+                  },
+                  ["build", "manifest"],
+                ),
+                light: object(
+                  {
+                    build: ADDRESSES["engine.light.build"],
+                    manifest: ADDRESSES["engine.light.manifest"],
                   },
                   ["build", "manifest"],
                 ),
@@ -314,7 +325,7 @@ export function readSite(here, fetchFn = globalThis.fetch, doc = globalThis.docu
 
 function engineBuilds(site) {
   const versions = Array.isArray(site?.engine?.versions) ? site.engine.versions : [];
-  return versions.flatMap((engine) => [engine?.build, engine?.barb?.build]);
+  return versions.flatMap((engine) => [engine?.build, engine?.barb?.build, engine?.light?.build]);
 }
 
 // The other origins a page may fetch from: data sources, engine builds, the engine index and the

@@ -59,15 +59,44 @@ barb_series_dir() {
   echo "$(engine_repo)/engine/barb/$version"
 }
 
+# Whether a script works on the version's light engine (ENGINE_EDITION=light): the version's
+# series and engine/light/<version>/recoil.patch on top of it, for games outside BAR's lobby.
+light_edition() {
+  case ${ENGINE_EDITION:-} in
+    "") return 1 ;;
+    light) return 0 ;;
+    *) die "ENGINE_EDITION is light or empty, not '$ENGINE_EDITION'" ;;
+  esac
+}
+
+# The light engine's patch of the version: in LIGHT_PATCHES_DIR, else engine/light/<version>/.
+light_patch() {
+  [[ -z ${LIGHT_PATCHES_DIR:-} ]] || { echo "$LIGHT_PATCHES_DIR/recoil.patch"; return; }
+  local version
+  version=$(engine_version) || return 1
+  echo "$(engine_repo)/engine/light/$version/recoil.patch"
+}
+
+# The versions with a light engine, oldest first.
+light_versions() {
+  local version
+  for version in $(engine_versions); do
+    [[ ! -f $(ENGINE_VERSION=$version light_patch) ]] || echo "$version"
+  done
+}
+
 # Git pathspecs of the engine folder as the version's builds read it: all of engine/ but the
 # other versions' series, so that a change to one version's series changes only its own keys,
-# and the default version's file, which no build reads.
+# the light engine's patch where another is built, and the default version's file, which no build
+# reads.
 engine_pathspecs() {
   local version other
   version=$(engine_version) || return 1
   echo engine
   echo ":(exclude)engine/default-version.txt"
+  light_edition || echo ":(exclude)engine/light"
   for other in $(engine_versions); do
+    [[ $other == "$version" ]] || echo ":(exclude)engine/light/$other"
     [[ $other == "$version" ]] || printf ':(exclude)engine/versions/%s\n:(exclude)engine/barb/%s\n' "$other" "$other"
   done
 }

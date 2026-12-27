@@ -10,9 +10,12 @@
 # no folder of the building machine gets into the package (build-wasm.sh renames them for the
 # compiler; checked). Prints the package's folder.
 #
-# Usage: scripts/build-site-engine.sh [--barb] --work DIR --out DIR
+# Usage: scripts/build-site-engine.sh [--barb | --light] --work DIR --out DIR
 #   --barb           the package with BARb linked (WASM_AIS=barb), which a site names beside
 #                    its engine (build-site.sh --engine-barb); its key is engine-key.sh --barb
+#   --light          the version's light engine (engine/light/), with BARb linked: one package for
+#                    every game outside BAR's lobby (build-site.sh --engine-light); its key is
+#                    engine-key.sh --light, its work folder DIR/<version>-light
 #   --work DIR       kept between runs, a folder per engine version: DIR/<version>/source (with
 #                    source.key, the series' key it was made with), DIR/<version>/build-wasm64-web
 #                    and DIR/<version>/build-wasm32-web (with -barb after them for --barb),
@@ -36,13 +39,14 @@ OUT=
 AIS=nullai
 
 usage() {
-  die "usage: $0 [--barb] --work DIR --out DIR"
+  die "usage: $0 [--barb | --light] --work DIR --out DIR"
 }
 
 parse_args() {
   while (($# > 0)); do
     case $1 in
       --barb) AIS=barb; shift ;;
+      --light) AIS=barb; export ENGINE_EDITION=light; shift ;;
       --work) WORK=${2:-}; shift 2 ;;
       --out) OUT=${2:-}; shift 2 ;;
       *) usage ;;
@@ -51,10 +55,12 @@ parse_args() {
   [[ -n $WORK && -n $OUT ]] || usage
 }
 
-# A hash of the version's patch series, BARb's included: the engine source is made again when it
+# A hash of the version's patch series, BARb's and the light engine's included: the engine source is made again when it
 # changes.
 series_key() {
-  git -C "$REPO" ls-files -z -- "$(series_dir)" "$(barb_series_dir)" | sort -z |
+  local series=("$(series_dir)" "$(barb_series_dir)")
+  ! light_edition || series+=("$(light_patch)")
+  git -C "$REPO" ls-files -z -- "${series[@]}" | sort -z |
     (cd "$REPO" && xargs -0 sha256sum) | sha256sum | cut -c1-16
 }
 
@@ -104,6 +110,7 @@ main() {
   parse_args "$@"
   mkdir -p "$WORK" "$OUT"
   WORK=$(realpath "$WORK")/$(engine_version)
+  ! light_edition || WORK+=-light
   mkdir -p "$WORK"
   local source module build build32 package=()
   [[ $AIS != barb ]] || package=(--barb)

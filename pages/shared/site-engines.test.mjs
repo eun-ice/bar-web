@@ -4,6 +4,7 @@ import {
   askedEngine,
   compareVersions,
   defaultEngine,
+  engineBuild,
   engineOf,
   engineVersions,
   newestFirst,
@@ -52,6 +53,20 @@ test("an asked engine: the one named, else the default", () => {
   assert.equal(askedEngine(withDefault, "2026.11.10").version, "2026.11.10");
   assert.equal(askedEngine(withDefault, null).version, "2026.09.03");
   assert.equal(askedEngine(withDefault, "2025.01.01"), null);
+});
+
+const LIGHT = { build: "https://d/engine/light/", manifest: "/light" };
+
+test("a game outside BAR's lobby runs the light engine, which has BARb linked", () => {
+  const withLight = { ...engine("2026.09.03"), light: LIGHT };
+  assert.deepEqual(engineBuild(withLight), { version: "2026.09.03", ...LIGHT, barb: LIGHT });
+  assert.equal(engineBuild(withLight, { lobby: true }), withLight);
+});
+
+test("a version without a light engine runs its own everywhere", () => {
+  const own = engine("2026.11.10");
+  assert.equal(engineBuild(own), own);
+  assert.equal(engineBuild(null), null);
 });
 
 test("a site without the engine has none", () => {

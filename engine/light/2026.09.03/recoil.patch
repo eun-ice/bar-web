@@ -1,0 +1,1062 @@
+# recoil: 2026.09.03 with its series..web/memory
+# Written by scripts/engine-patches.sh export-light; applied by scripts/engine-patches.sh apply.
+
+diff --git a/rts/Game/CMakeLists.txt b/rts/Game/CMakeLists.txt
+index ab6af2ede088c29c1b86e5a3013380eff7bfd8d3..12503a2ba1c086484cd88845f76a050bf84dc896 100644
+--- a/rts/Game/CMakeLists.txt
++++ b/rts/Game/CMakeLists.txt
+@@ -35,6 +35,7 @@ make_global_var(sources_engine_Game
+ 		"${CMAKE_CURRENT_SOURCE_DIR}/InMapDraw.cpp"
+ 		"${CMAKE_CURRENT_SOURCE_DIR}/InMapDrawModel.cpp"
+ 		"${CMAKE_CURRENT_SOURCE_DIR}/LoadScreen.cpp"
++		"${CMAKE_CURRENT_SOURCE_DIR}/MemoryLog.cpp"
+ 		"${CMAKE_CURRENT_SOURCE_DIR}/Players/Player.cpp"
+ 		"${CMAKE_CURRENT_SOURCE_DIR}/Players/PlayerBase.cpp"
+ 		"${CMAKE_CURRENT_SOURCE_DIR}/Players/PlayerHandler.cpp"
+diff --git a/rts/Game/Game.cpp b/rts/Game/Game.cpp
+index f24e1aac578b3cc6c59b8fd7406066257f61e50e..f0d34ed56cedc830f31dd354f300bbfe7d47ef65 100644
+--- a/rts/Game/Game.cpp
++++ b/rts/Game/Game.cpp
+@@ -2,6 +2,8 @@
+ 
+ #include "Rendering/GL/myGL.h"
+ 
++#include <memory>
++
+ #include <Rml/Backends/RmlUi_Backend.h>
+ #include <RmlUi/Core.h>
+ #include "Game.h"
+@@ -14,6 +16,7 @@
+ #include "GameSetup.h"
+ #include "GlobalUnsynced.h"
+ #include "LoadScreen.h"
++#include "MemoryLog.h"
+ #include "SelectedUnitsHandler.h"
+ #include "WaitCommandsAI.h"
+ #include "WordCompletion.h"
+@@ -369,10 +372,10 @@ void CGame::Load(const std::string& mapFileName)
+ 	auto& globalQuit = gu->globalQuit;
+ 	bool  forcedQuit = false;
+ 
+-	LuaParser baseDefsParser("gamedata/defs.lua", SPRING_VFS_MOD_BASE, SPRING_VFS_ZIP, {true}, {false});
++	std::unique_ptr<LuaParser> baseDefsParser(new LuaParser("gamedata/defs.lua", SPRING_VFS_MOD_BASE, SPRING_VFS_ZIP, {true}, {false}));
+ 	LuaParser nullDefsParser("return {UnitDefs = {}, FeatureDefs = {}, WeaponDefs = {}, ArmorDefs = {}, MoveDefs = {}}", SPRING_VFS_ZIP, 0, {true}, {true});
+ 
+-	LuaParser* defsParser = &baseDefsParser;
++	LuaParser* defsParser = baseDefsParser.get();
+ 
+ 	try {
+ 		LOG("[Game::%s][1] globalQuit=%d threaded=%d", __func__, globalQuit.load(), !Threading::IsMainThread());
+@@ -412,7 +415,11 @@ void CGame::Load(const std::string& mapFileName)
+ 		try {
+ 			LOG("[Game::%s][3] globalQuit=%d forcedQuit=%d", __func__, globalQuit.load(), forcedQuit);
+ 
++			MemoryLog::Step("PostLoadSimulation");
+ 			PostLoadSimulation(defsParser);
++			// last use: free all definition tables before models, LuaRules and LuaUI need the memory
++			defsParser = nullptr;
++			baseDefsParser.reset();
+ 			Watchdog::ClearTimer(WDT_LOAD);
+ 			PostLoadRendering();
+ 			Watchdog::ClearTimer(WDT_LOAD);
+@@ -524,6 +531,8 @@ void CGame::Load(const std::string& mapFileName)
+ 
+ 	Watchdog::DeregisterThread(WDT_LOAD);
+ 	AddTimedJobs();
++	MemoryLog::Step("loaded");
++	MemoryLog::LuaStates("loaded");
+ 
+ 	if (forcedQuit)
+ 		spring::exitCode = spring::EXIT_CODE_NOLOAD;
+diff --git a/rts/Game/LoadScreen.cpp b/rts/Game/LoadScreen.cpp
+index eb9ec9e1943d45f7c4bac6eb237822603d8f965c..4133e86bc1feb9740205a3dfd35685b0bb324815 100644
+--- a/rts/Game/LoadScreen.cpp
++++ b/rts/Game/LoadScreen.cpp
+@@ -6,6 +6,7 @@
+ #include "Rendering/GL/myGL.h"
+ #include "LoadScreen.h"
+ #include "Game.h"
++#include "MemoryLog.h"
+ #include "GlobalUnsynced.h"
+ #include "Game/Players/Player.h"
+ #include "Game/Players/PlayerHandler.h"
+@@ -342,6 +343,7 @@ void CLoadScreen::SetLoadMessage(const std::string& text, bool replaceLast)
+ 	loadMessages.emplace_back(text, replaceLast);
+ 
+ 	LOG("[LoadScreen::%s] text=\"%s\"", __func__, text.c_str());
++	MemoryLog::Step(text.c_str());
+ 	LOG_CLEANUP();
+ 
+ 	// be paranoid about FPU state for the loading thread since some
+diff --git a/rts/Game/MemoryLog.cpp b/rts/Game/MemoryLog.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..13c9a01c53b382f25d83d0835157ab0ab22f5b3a
+--- /dev/null
++++ b/rts/Game/MemoryLog.cpp
+@@ -0,0 +1,106 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++#include "MemoryLog.h"
++
++#include <cstddef>
++#include <cstdint>
++
++#include "Lua/LuaContextData.h"
++#include "Lua/LuaHandle.h"
++#include "LuaInclude.h"
++#include "System/Config/ConfigHandler.h"
++#include "System/Log/ILog.h"
++#include "System/UnorderedSet.hpp"
++
++#ifdef __EMSCRIPTEN__
++#include <emscripten/heap.h>
++
++// mimalloc's; absent when the engine is linked with another allocator
++extern "C" void mi_process_info(
++	size_t* elapsedMsecs, size_t* userMsecs, size_t* systemMsecs,
++	size_t* currentRss, size_t* peakRss,
++	size_t* currentCommit, size_t* peakCommit, size_t* pageFaults
++) __attribute__((weak));
++#endif
++
++CONFIG(int, LogMemory).defaultValue(0).minimumValue(0).maximumValue(2).description(
++	"Log memory at each loading step. 0: off. 1: size of the wasm memory, what the allocator has handed out, and Lua. 2: also count the 4 KB pages that are not all zero (reads the whole memory)."
++);
++
++// defined in LuaHandle.cpp; [0] := unsynced, [1] := synced
++extern const spring::unsynced_set<const luaContextData*>* LUAHANDLE_CONTEXTS[2];
++
++namespace {
++
++constexpr double MB = 1e6;
++
++#ifdef __EMSCRIPTEN__
++// The other threads keep running: the count is a snapshot, not exact.
++size_t UsedBytes(size_t heapSize)
++{
++	constexpr size_t PAGE = 4096;
++	size_t used = 0;
++
++	for (size_t page = PAGE; page < heapSize; page += PAGE) {
++		const volatile uint64_t* words = reinterpret_cast<const volatile uint64_t*>(page);
++
++		for (size_t i = 0; i < PAGE / sizeof(uint64_t); i++) {
++			if (words[i] != 0) {
++				used += PAGE;
++				break;
++			}
++		}
++	}
++
++	return used;
++}
++#endif
++
++double LuaTotalMB()
++{
++	SLuaAllocState state = {{0}, {0}, {0}, {0}};
++	spring_lua_alloc_get_stats(&state);
++	return state.allocedBytes.load() / MB;
++}
++
++}
++
++void MemoryLog::Step(const char* name)
++{
++	const int level = configHandler->GetInt("LogMemory");
++	if (level == 0)
++		return;
++
++	size_t linear = 0;
++	size_t used = 0;
++	size_t handedOut = 0;
++
++#ifdef __EMSCRIPTEN__
++	linear = emscripten_get_heap_size();
++	if (level >= 2)
++		used = UsedBytes(linear);
++	if (mi_process_info)
++		mi_process_info(nullptr, nullptr, nullptr, nullptr, nullptr, &handedOut, nullptr, nullptr);
++#endif
++
++	if (level >= 2) {
++		LOG("[Memory] linear=%.1f used=%.1f allocator=%.1f lua=%.1f MB at \"%s\"", linear / MB, used / MB, handedOut / MB, LuaTotalMB(), name);
++	} else {
++		LOG("[Memory] linear=%.1f allocator=%.1f lua=%.1f MB at \"%s\"", linear / MB, handedOut / MB, LuaTotalMB(), name);
++	}
++}
++
++void MemoryLog::LuaStates(const char* name)
++{
++	if (configHandler->GetInt("LogMemory") == 0)
++		return;
++
++	for (const bool synced: {false, true}) {
++		for (const luaContextData* lcd: *LUAHANDLE_CONTEXTS[synced]) {
++			if (lcd == nullptr || lcd->owner == nullptr)
++				continue;
++
++			LOG("[Memory] lua %s %s=%.1f MB at \"%s\"", lcd->owner->GetName().c_str(), synced? "synced": "unsynced", lcd->allocState.allocedBytes.load() / MB, name);
++		}
++	}
++}
+diff --git a/rts/Game/MemoryLog.h b/rts/Game/MemoryLog.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..31b2bd6f2fe477f35c9cf59d8fee20177d096247
+--- /dev/null
++++ b/rts/Game/MemoryLog.h
+@@ -0,0 +1,15 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++#ifndef MEMORY_LOG_H
++#define MEMORY_LOG_H
++
++// Writes what memory a loading step leaves behind to the log, with the setting LogMemory.
++// Does nothing when it is 0 (the default).
++namespace MemoryLog {
++	// the state at this moment; name says what starts now (or has just ended)
++	void Step(const char* name);
++	// Lua bytes of each Lua handle; call it from the thread that loads Lua
++	void LuaStates(const char* name);
++}
++
++#endif
+diff --git a/rts/Map/SMF/NullMeshDrawer.h b/rts/Map/SMF/NullMeshDrawer.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..623b736f264f69ed34f7072186eff99fbee93532
+--- /dev/null
++++ b/rts/Map/SMF/NullMeshDrawer.h
+@@ -0,0 +1,23 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++#ifndef _NULL_MESH_DRAWER_H_
++#define _NULL_MESH_DRAWER_H_
++
++#include "Map/SMF/IMeshDrawer.h"
++
++/**
++ * Map mesh drawer that draws nothing and owns nothing.
++ *
++ * Used by headless builds, whatever the "ROAM" setting or /mapmeshdrawer ask
++ * for: the ROAM drawer reserves two pools of 2^21 triangle nodes up front, and
++ * no headless build ever shows a triangle of them.
++ */
++class CNullMeshDrawer : public IMeshDrawer
++{
++public:
++	void Update() override {}
++	void DrawMesh(const DrawPass::e& drawPass) override {}
++	void DrawBorderMesh(const DrawPass::e& drawPass) override {}
++};
++
++#endif // _NULL_MESH_DRAWER_H_
+diff --git a/rts/Map/SMF/SMFGroundDrawer.cpp b/rts/Map/SMF/SMFGroundDrawer.cpp
+index 0515c31a2930c9bc8a1c07e95f682afde1caf19e..966bf9a0d0ef60ff9e0b04528d058b70e912f4c5 100644
+--- a/rts/Map/SMF/SMFGroundDrawer.cpp
++++ b/rts/Map/SMF/SMFGroundDrawer.cpp
+@@ -7,6 +7,7 @@
+ #include "Game/Camera.h"
+ #include "Map/MapInfo.h"
+ #include "Map/ReadMap.h"
++#include "Map/SMF/NullMeshDrawer.h"
+ #include "Map/SMF/Basic/BasicMeshDrawer.h"
+ #include "Map/SMF/ROAM/RoamMeshDrawer.h"
+ #include "Rendering/GlobalRendering.h"
+@@ -125,7 +126,9 @@ CSMFGroundDrawer::~CSMFGroundDrawer()
+ {
+ 	RECOIL_DETAILED_TRACY_ZONE;
+ 	// remember which ROAM-mode was enabled (if any)
++#ifndef HEADLESS // the null drawer says nothing about the mode the player wants
+ 	configHandler->Set("ROAM", (dynamic_cast<CRoamMeshDrawer*>(meshDrawer) != nullptr)? 1: 0);
++#endif
+ 
+ 	smfRenderStates[RENDER_STATE_SSP]->Kill(); ISMFRenderState::FreeInstance(smfRenderStates[RENDER_STATE_SSP]);
+ 	smfRenderStates[RENDER_STATE_LUA]->Kill(); ISMFRenderState::FreeInstance(smfRenderStates[RENDER_STATE_LUA]);
+@@ -153,6 +156,18 @@ IMeshDrawer* CSMFGroundDrawer::SwitchMeshDrawer(int wantedMode)
+ 	if ((wantedMode == drawerMode) && (meshDrawer != nullptr))
+ 		return meshDrawer;
+ 
++#ifdef HEADLESS
++	// not decided by the "ROAM" setting: games overwrite it from LuaIntro, before this runs
++	drawerMode = wantedMode;
++
++	if (meshDrawer == nullptr) {
++		LOG("Switching to Null Mesh Rendering (headless)");
++		meshDrawer = new CNullMeshDrawer();
++	}
++
++	return meshDrawer;
++#endif
++
+ 	spring::SafeDelete(meshDrawer);
+ 
+ 	switch ((drawerMode = wantedMode)) {
+diff --git a/rts/Map/SMF/SMFGroundTextures.cpp b/rts/Map/SMF/SMFGroundTextures.cpp
+index 633ceb0f31a70d840445fdca1f0996dddd04564d..bfe7f100fa17e6b4d4e4f4f088dfb5cbd5100a90 100644
+--- a/rts/Map/SMF/SMFGroundTextures.cpp
++++ b/rts/Map/SMF/SMFGroundTextures.cpp
+@@ -112,6 +112,17 @@ void CSMFGroundTextures::LoadTiles(CSMFMapFile& file)
+ 		throw content_error(err);
+ 	}
+ 
++#ifdef HEADLESS
++	// nothing is drawn, so do not read the tiles (and not even open the .smt files); the squares
++	// stay, Lua may set textures on them
++	tileMap.clear();
++	tiles.clear();
++	squares.clear();
++	squares.resize(smfMap->numBigTexX * smfMap->numBigTexY);
++	tileTexFormat = GL_COMPRESSED_RGBA_S3TC_DXT1_EXT;
++	return;
++#endif
++
+ 	tileMap.clear();
+ 	tileMap.resize(smfMap->tileCount);
+ 	tiles.assign(static_cast<size_t>(tileHeader.numTiles) * SMALL_TILE_SIZE, 0);
+@@ -511,6 +522,8 @@ void CSMFGroundTextures::ExtractSquareTiles(
+ 	RECOIL_DETAILED_TRACY_ZONE;
+ 	if (tileBuf == nullptr)
+ 		return;
++	if (tiles.empty()) // headless, see LoadTiles
++		return;
+ 
+ 	constexpr int TILE_MIP_OFFSET[] = {0, 512, 512+128, 512+128+32};
+ 	constexpr int BLOCK_SIZE = 32;
+diff --git a/rts/Rendering/GL/RenderBuffers.h b/rts/Rendering/GL/RenderBuffers.h
+index 22faf54167615893b3e521f5c062c1620949932d..70fa5f135cf4082f315ef04fa09af2393fdfc634 100644
+--- a/rts/Rendering/GL/RenderBuffers.h
++++ b/rts/Rendering/GL/RenderBuffers.h
+@@ -377,8 +377,10 @@ public:
+ 		, bufferType { bufferType_ }
+ 		, optimizeForStreaming{ optimizeForStreaming_ }
+ 	{
++#ifndef HEADLESS // grow to what is really added; vertCount0 and elemCount0 only size the GL buffers
+ 		verts.reserve(vertCount0);
+ 		indcs.reserve(elemCount0);
++#endif
+ 	}
+ 
+ 	~TypedRenderBuffer() override {
+diff --git a/rts/Rendering/GL/VBO.cpp b/rts/Rendering/GL/VBO.cpp
+index 86fe92669d1d269cf1e22e540df5c96c04adcede..627daf342375b955bea1a9c322a40c6cf13c1972 100644
+--- a/rts/Rendering/GL/VBO.cpp
++++ b/rts/Rendering/GL/VBO.cpp
+@@ -134,6 +134,9 @@ void VBO::Delete() {
+ 
+ 	delete[] data;
+ 	data = nullptr;
++#ifdef HEADLESS
++	memSize = 0; // MapBuffer() trusts it
++#endif
+ }
+ 
+ void VBO::Bind(GLenum target) const
+@@ -296,6 +299,12 @@ void VBO::Resize(GLsizeiptr newSize, GLenum newUsage)
+ 	}
+ 
+ 
++#ifdef HEADLESS
++	// no glBufferSubData ever stores into <data>, so there is nothing to keep or
++	// copy here; MapBuffer() makes (or grows) the memory if somebody asks for it
++	return;
++#endif
++
+ 	if (bufSize > memSize) {
+ 		// grow the buffer if needed, only bufSize is adjusted when shrinking it
+ 		GLubyte* newData = new GLubyte[memSize = bufSize];
+@@ -419,6 +428,16 @@ void VBO::New(GLsizeiptr newSize, GLenum newUsage, const void* newData)
+ 	usage = newUsage;
+ 	bufSize = newSize;
+ 
++#ifdef HEADLESS
++	if (newData == nullptr) {
++		// contents are undefined after this call, see MapBuffer()
++		delete[] data;
++		data = nullptr;
++		memSize = 0;
++		return;
++	}
++#endif
++
+ 	if (newSize > memSize) {
+ 		delete[] data;
+ 
+@@ -482,6 +501,19 @@ GLubyte* VBO::MapBuffer(GLintptr offset, GLsizeiptr size, GLbitfield access)
+ 		assert(ptr);
+ 		return ptr;
+ 	}
++#ifdef HEADLESS
++	if (memSize < bufSize) {
++		// first mapping since New() or Resize()
++		GLubyte* newData = new GLubyte[bufSize]();
++
++		if (data != nullptr)
++			memcpy(newData, data, memSize);
++
++		delete[] data;
++		data = newData;
++		memSize = bufSize;
++	}
++#endif
+ 	assert(data);
+ 	return data + offset;
+ }
+diff --git a/rts/Rendering/Models/3DModelPiece.cpp b/rts/Rendering/Models/3DModelPiece.cpp
+index 819bdc682e876eff3b8918442e0f296a70700995..f97bf9c381e5bc7581da0e3a19904b253cf21090 100644
+--- a/rts/Rendering/Models/3DModelPiece.cpp
++++ b/rts/Rendering/Models/3DModelPiece.cpp
+@@ -258,4 +258,23 @@ void S3DModelPiece::ReleaseShatterIndices()
+ {
+ 	RECOIL_DETAILED_TRACY_ZONE;
+ 	shatterIndices.clear();
++}
++
++// headless builds: drop the geometry once the model's extents, tangents, collision
++// volumes and buffer offsets have been derived from it. What stays gives the same
++// answers as the full arrays to everything that reads them later:
++//   GetEmitPos() and GetEmitDir() look at the vertex count up to 2 and at vertices 0 and 1
++//   HasGeometryData() asks for 3 indices; their number stays a multiple of 3
++void S3DModelPiece::TrimGeometry()
++{
++	RECOIL_DETAILED_TRACY_ZONE;
++	constexpr size_t MAX_VERTS = 2;
++	constexpr size_t MAX_INDCS = 3;
++
++	// copies of the front; erase() would keep the capacity
++	if (vertices.size() > MAX_VERTS)
++		std::vector<SVertexData>(vertices.begin(), vertices.begin() + MAX_VERTS).swap(vertices);
++
++	if (indices.size() > MAX_INDCS)
++		std::vector<uint32_t>(indices.begin(), indices.begin() + MAX_INDCS).swap(indices);
+ }
+\ No newline at end of file
+diff --git a/rts/Rendering/Models/3DModelPiece.hpp b/rts/Rendering/Models/3DModelPiece.hpp
+index 40675d0f8ff27ce43d94c42d4bbcb0dd8d91eca0..e1de10201044a66b84310e8227c8cede21b599f5 100644
+--- a/rts/Rendering/Models/3DModelPiece.hpp
++++ b/rts/Rendering/Models/3DModelPiece.hpp
+@@ -84,6 +84,7 @@ public:
+ 	const S3DModel* GetParentModel() const { return model; }
+ 
+ 	void ReleaseShatterIndices();
++	void TrimGeometry();
+ 
+ 	const std::vector<SVertexData>& GetVerticesVec() const { return vertices; }
+ 	const std::vector<uint32_t>& GetIndicesVec() const { return indices; }
+diff --git a/rts/Rendering/Models/3DModelVAO.cpp b/rts/Rendering/Models/3DModelVAO.cpp
+index 94cc62e1dda607d6b73c1eb189c7b102a7892cc9..b11775aec5fdea07ab7ec6b5559055f350fedc18 100644
+--- a/rts/Rendering/Models/3DModelVAO.cpp
++++ b/rts/Rendering/Models/3DModelVAO.cpp
+@@ -62,8 +62,10 @@ void S3DModelVAO::DisableAttribs() const
+ S3DModelVAO::S3DModelVAO()
+ {
+ 	RECOIL_DETAILED_TRACY_ZONE;
++#ifndef HEADLESS
+ 	vertData.reserve(VERT_SIZE0);
+ 	indxData.reserve(INDX_SIZE0);
++#endif
+ 
+ 	vertVBO = VBO{ GL_ARRAY_BUFFER        , false };
+ 	indxVBO = VBO{ GL_ELEMENT_ARRAY_BUFFER, false };
+@@ -86,6 +88,15 @@ void S3DModelVAO::ProcessVertices(const S3DModel* model)
+ 	if (const auto* root = model->GetRootPiece(); root->vertIndex != ~0u)
+ 		return;
+ 
++#ifdef HEADLESS
++	// hand out the same offsets, but keep no second copy of the vertices
++	for (auto* modelPiece : model->pieceObjects) {
++		modelPiece->vertIndex = static_cast<uint32_t>(numHeadlessVerts);
++		numHeadlessVerts += modelPiece->GetVerticesVec().size();
++	}
++	return;
++#endif
++
+ 	uint32_t vertIndex = static_cast<uint32_t>(vertData.size());
+ 	for (auto* modelPiece : model->pieceObjects) {
+ 		modelPiece->vertIndex = vertIndex;
+@@ -102,6 +113,22 @@ void S3DModelVAO::ProcessIndicies(S3DModel* model)
+ 	if (model->indxStart != ~0u)
+ 		return;
+ 
++#ifdef HEADLESS
++	// same offsets and counts as below, minus the shatter indices (never created)
++	model->indxStart = static_cast<uint32_t>(numHeadlessIndcs);
++
++	for (auto* modelPiece : model->pieceObjects) {
++		const size_t numPieceIndcs = modelPiece->HasGeometryData()? modelPiece->GetIndicesVec().size(): 0;
++
++		modelPiece->indxStart = static_cast<uint32_t>(numHeadlessIndcs);
++		modelPiece->indxCount = static_cast<uint32_t>(numPieceIndcs);
++		numHeadlessIndcs += numPieceIndcs;
++	}
++
++	model->indxCount = static_cast<uint32_t>(numHeadlessIndcs - model->indxStart);
++	return;
++#endif
++
+ 	//models should know their index offset
+ 	model->indxStart = static_cast<uint32_t>(std::distance(indxData.cbegin(), indxData.cend()));
+ 
+@@ -172,6 +199,26 @@ void S3DModelVAO::UploadVBOs()
+ 	static constexpr size_t MEM_STEP = 8 * 1024 * 1024;
+ 	bool reinitVAO = (vao.GetIdRaw() == 0);
+ 
++#ifdef HEADLESS
++	// no data to upload; keep the sizes Lua can ask for (VBO.Get*Size, ModelsVBO)
++	if (numHeadlessVerts > vertUploadSize) {
++		vertVBO.Bind();
++		vertVBO.Resize(AlignUp(std::max(numHeadlessVerts, S3DModelVAO::VERT_SIZE0) * sizeof(SVertexData), MEM_STEP), GL_STATIC_DRAW);
++		vertVBO.Unbind();
++		vertUploadSize = numHeadlessVerts;
++	}
++	if (numHeadlessIndcs > indxUploadSize) {
++		indxVBO.Bind();
++		indxVBO.Resize(AlignUp(std::max(numHeadlessIndcs, S3DModelVAO::INDX_SIZE0) * sizeof(   uint32_t), MEM_STEP), GL_STATIC_DRAW);
++		indxVBO.Unbind();
++		indxUploadSize = numHeadlessIndcs;
++	}
++	if (reinitVAO)
++		CreateVAO();
++
++	return;
++#endif
++
+ 	if (vertData.size() > vertUploadIndex) {
+ 		assert(!safeToDeleteVectors);
+ 		vertVBO.Bind();
+diff --git a/rts/Rendering/Models/3DModelVAO.hpp b/rts/Rendering/Models/3DModelVAO.hpp
+index e64f3fba517f2bebfcabf94822d57ef922933171..02002f6e423e6b1b6a200a658f4859d99b41f82c 100644
+--- a/rts/Rendering/Models/3DModelVAO.hpp
++++ b/rts/Rendering/Models/3DModelVAO.hpp
+@@ -48,7 +48,7 @@ public:
+ public:
+ 	explicit S3DModelVAO();
+ 
+-	uint32_t GetVertOffset() const { return static_cast<uint32_t>(vertData.size()); }
++	uint32_t GetVertOffset() const { return static_cast<uint32_t>(vertData.size() + numHeadlessVerts); }
+ 
+ 	void ProcessVertices(const S3DModel* model);
+ 	void ProcessIndicies(S3DModel* model);
+@@ -133,6 +133,10 @@ private:
+ 
+ 	std::vector<SVertexData> vertData;
+ 	std::vector<uint32_t   > indxData;
++	// headless builds: what the sizes of vertData and indxData would be (both stay empty)
++	// zero otherwise; not behind an #ifdef so that every includer sees the same class
++	size_t numHeadlessVerts = 0;
++	size_t numHeadlessIndcs = 0;
+ 
+ 	VBO vertVBO;
+ 	VBO indxVBO;
+diff --git a/rts/Rendering/Models/3DOParser.cpp b/rts/Rendering/Models/3DOParser.cpp
+index 6c2a3272836cdbd2e26654d52eb8e8cb10ddb22f..49a3da571c7f1073a3ab20c704b4eed09ae1840b 100644
+--- a/rts/Rendering/Models/3DOParser.cpp
++++ b/rts/Rendering/Models/3DOParser.cpp
+@@ -345,15 +345,13 @@ S3DOPiece* C3DOParser::AllocPiece()
+ 	RECOIL_DETAILED_TRACY_ZONE;
+ 	std::lock_guard<spring::mutex> lock(poolMutex);
+ 
+-	// lazily reserve pool here instead of during Init
+-	// this way games using only one model-type do not
+-	// cause redundant allocation
+-	if (piecePool.empty())
+-		piecePool.resize(MAX_MODEL_OBJECTS * AVG_MODEL_PIECES);
+-
++	// grow the pool one piece at a time, up to the size it used to be allocated at
++	// (a deque: models keep pointers to their pieces, and growing it moves none)
+ 	if (numPoolPieces >= piecePool.size()) {
+-		throw std::bad_alloc();
+-		return nullptr;
++		if (piecePool.size() >= size_t(MAX_MODEL_OBJECTS * AVG_MODEL_PIECES))
++			throw std::bad_alloc();
++
++		piecePool.emplace_back();
+ 	}
+ 
+ 	return &piecePool[numPoolPieces++];
+diff --git a/rts/Rendering/Models/3DOParser.h b/rts/Rendering/Models/3DOParser.h
+index 19913d1661d1a6444fc5fd1d0fac88e29013054b..55b77ed671b9b396ce4664b69e1cd15f22f681bf 100644
+--- a/rts/Rendering/Models/3DOParser.h
++++ b/rts/Rendering/Models/3DOParser.h
+@@ -3,6 +3,7 @@
+ #ifndef SPRING_3DOPARSER_H
+ #define SPRING_3DOPARSER_H
+ 
++#include <deque>
+ #include <vector>
+ #include <string>
+ 
+@@ -145,7 +146,7 @@ private:
+ 
+ private:
+ 	spring::unordered_set<std::string> teamTextures;
+-	std::vector<S3DOPiece> piecePool;
++	std::deque<S3DOPiece> piecePool;
+ 	spring::mutex poolMutex;
+ 
+ 	unsigned int numPoolPieces = 0;
+diff --git a/rts/Rendering/Models/AssParser.cpp b/rts/Rendering/Models/AssParser.cpp
+index f5afa8ab4220f266354fe479e21db522947b9e06..1fa71a801417d698eadcf485e2d628c8fc09c943 100644
+--- a/rts/Rendering/Models/AssParser.cpp
++++ b/rts/Rendering/Models/AssParser.cpp
+@@ -975,15 +975,13 @@ SAssPiece* CAssParser::AllocPiece()
+ 	RECOIL_DETAILED_TRACY_ZONE;
+ 	std::lock_guard<spring::mutex> lock(poolMutex);
+ 
+-	// lazily reserve pool here instead of during Init
+-	// this way games using only one model-type do not
+-	// cause redundant allocation
+-	if (piecePool.empty())
+-		piecePool.resize(MAX_MODEL_OBJECTS * AVG_MODEL_PIECES);
+-
++	// grow the pool one piece at a time, up to the size it used to be allocated at
++	// (a deque: models keep pointers to their pieces, and growing it moves none)
+ 	if (numPoolPieces >= piecePool.size()) {
+-		throw std::bad_alloc();
+-		return nullptr;
++		if (piecePool.size() >= size_t(MAX_MODEL_OBJECTS * AVG_MODEL_PIECES))
++			throw std::bad_alloc();
++
++		piecePool.emplace_back();
+ 	}
+ 
+ 	return &piecePool[numPoolPieces++];
+diff --git a/rts/Rendering/Models/AssParser.h b/rts/Rendering/Models/AssParser.h
+index 4f6924aabc3b9fce096a3b41da2b9508c0b4ed1a..ff786a8927aa48126f99d3e2ffb7a458f1dbfbfc 100644
+--- a/rts/Rendering/Models/AssParser.h
++++ b/rts/Rendering/Models/AssParser.h
+@@ -3,6 +3,7 @@
+ #ifndef ASS_PARSER_H
+ #define ASS_PARSER_H
+ 
++#include <deque>
+ #include <vector>
+ 
+ #include "3DModelPiece.hpp"
+@@ -117,7 +118,7 @@ private:
+ 	unsigned int maxVertices = 0;
+ 	unsigned int numPoolPieces = 0;
+ 
+-	std::vector<SAssPiece> piecePool;
++	std::deque<SAssPiece> piecePool;
+ 	spring::mutex poolMutex;
+ };
+ 
+diff --git a/rts/Rendering/Models/GLTFParser.cpp b/rts/Rendering/Models/GLTFParser.cpp
+index 5eebc3abcbf61b6f9f9e09a5702563092781787f..62dca658ac66a825d316595594118ce7e213fe7f 100644
+--- a/rts/Rendering/Models/GLTFParser.cpp
++++ b/rts/Rendering/Models/GLTFParser.cpp
+@@ -569,15 +569,13 @@ GLTFPiece* CGLTFParser::AllocPiece()
+ 	RECOIL_DETAILED_TRACY_ZONE;
+ 	std::lock_guard<spring::mutex> lock(poolMutex);
+ 
+-	// lazily reserve pool here instead of during Init
+-	// this way games using only one model-type do not
+-	// cause redundant allocation
+-	if (piecePool.empty())
+-		piecePool.resize(MAX_MODEL_OBJECTS * AVG_MODEL_PIECES);
+-
++	// grow the pool one piece at a time, up to the size it used to be allocated at
++	// (a deque: models keep pointers to their pieces, and growing it moves none)
+ 	if (numPoolPieces >= piecePool.size()) {
+-		throw std::bad_alloc();
+-		return nullptr;
++		if (piecePool.size() >= size_t(MAX_MODEL_OBJECTS * AVG_MODEL_PIECES))
++			throw std::bad_alloc();
++
++		piecePool.emplace_back();
+ 	}
+ 
+ 	return &piecePool[numPoolPieces++];
+diff --git a/rts/Rendering/Models/GLTFParser.h b/rts/Rendering/Models/GLTFParser.h
+index 0c9138f7ac632a5dce8b722c693ac3a9c968f2cc..49e4fa55aebcf2b78126adf2769fd56dfa77bed6 100644
+--- a/rts/Rendering/Models/GLTFParser.h
++++ b/rts/Rendering/Models/GLTFParser.h
+@@ -2,6 +2,7 @@
+ 
+ #pragma once
+ 
++#include <deque>
+ #include <vector>
+ #include <cstdint>
+ 
+@@ -46,7 +47,7 @@ private:
+ 		gltfmodel::SourceConvention sourceConvention
+ 	);
+ 
+-	std::vector<GLTFPiece> piecePool;
++	std::deque<GLTFPiece> piecePool;
+ 	spring::mutex poolMutex;
+ 
+ 	uint32_t numPoolPieces = 0;
+diff --git a/rts/Rendering/Models/IModelParser.cpp b/rts/Rendering/Models/IModelParser.cpp
+index a000e1f17763d48a0eb3de307c33f7621f9d9f0e..65226af64170a1e1cffd2d1c8abed3f20c03ebc9 100644
+--- a/rts/Rendering/Models/IModelParser.cpp
++++ b/rts/Rendering/Models/IModelParser.cpp
+@@ -447,13 +447,21 @@ void CModelLoader::PostProcessGeometry(S3DModel* model)
+ 	for (size_t i = 0; i < model->pieceObjects.size(); ++i) {
+ 		auto* p = model->pieceObjects[i];
+ 		p->PostProcessGeometry(static_cast<uint32_t>(i));
++#ifndef HEADLESS // only drawn by CFlyingPiece, which ends at once when a piece has no parts
+ 		p->CreateShatterPieces();
++#endif
+ 	}
+ 	{
+ 		auto lock = CModelsLock::GetScopedLock(); // working with S3DModelVAO needs locking
+ 		auto& inst = S3DModelVAO::GetInstance();
+ 		inst.ProcessVertices(model);
+ 		inst.ProcessIndicies(model);
++#ifdef HEADLESS
++		// here and not in Upload(): models that are only preloaded never get there
++		for (auto* p : model->pieceObjects) {
++			p->TrimGeometry();
++		}
++#endif
+ 		model->loadStatus = S3DModel::LoadStatus::LOADED;
+ 	}
+ 	cv.notify_all();
+diff --git a/rts/Rendering/Models/S3OParser.cpp b/rts/Rendering/Models/S3OParser.cpp
+index 4ebb914d3bdc47877479b2f4b23a348943dd5207..26dcb297ab4fb257dc5828eb28aa8cac54a5a384 100644
+--- a/rts/Rendering/Models/S3OParser.cpp
++++ b/rts/Rendering/Models/S3OParser.cpp
+@@ -87,15 +87,13 @@ SS3OPiece* CS3OParser::AllocPiece()
+ 	RECOIL_DETAILED_TRACY_ZONE;
+ 	std::lock_guard<spring::mutex> lock(poolMutex);
+ 
+-	// lazily reserve pool here instead of during Init
+-	// this way games using only one model-type do not
+-	// cause redundant allocation
+-	if (piecePool.empty())
+-		piecePool.resize(MAX_MODEL_OBJECTS * AVG_MODEL_PIECES);
+-
++	// grow the pool one piece at a time, up to the size it used to be allocated at
++	// (a deque: models keep pointers to their pieces, and growing it moves none)
+ 	if (numPoolPieces >= piecePool.size()) {
+-		throw std::bad_alloc();
+-		return nullptr;
++		if (piecePool.size() >= size_t(MAX_MODEL_OBJECTS * AVG_MODEL_PIECES))
++			throw std::bad_alloc();
++
++		piecePool.emplace_back();
+ 	}
+ 
+ 	return &piecePool[numPoolPieces++];
+diff --git a/rts/Rendering/Models/S3OParser.h b/rts/Rendering/Models/S3OParser.h
+index bf9a67e02abb16670be17fcd28bde7441d9558f3..c7083608435ff1b887804482e449f34c60e23dc7 100644
+--- a/rts/Rendering/Models/S3OParser.h
++++ b/rts/Rendering/Models/S3OParser.h
+@@ -3,6 +3,8 @@
+ #ifndef S3O_PARSER_H
+ #define S3O_PARSER_H
+ 
++#include <deque>
++
+ #include "3DModelPiece.hpp"
+ #include "IModelParser.h"
+ 
+@@ -67,7 +69,7 @@ private:
+ 	SS3OPiece* LoadPiece(S3DModel*, SS3OPiece*, std::vector<uint8_t>& buf, int offset);
+ 
+ private:
+-	std::vector<SS3OPiece> piecePool;
++	std::deque<SS3OPiece> piecePool;
+ 	spring::mutex poolMutex;
+ 
+ 	unsigned int numPoolPieces = 0;
+diff --git a/rts/Rendering/Textures/TextureAtlas.cpp b/rts/Rendering/Textures/TextureAtlas.cpp
+index a5dab62f45720b420b607aedb4c04d1fcfb7532d..fd0cd2ebef4a0f7b3e4c2c3960fd566727c0430a 100644
+--- a/rts/Rendering/Textures/TextureAtlas.cpp
++++ b/rts/Rendering/Textures/TextureAtlas.cpp
+@@ -101,7 +101,13 @@ size_t CTextureAtlas::AddTexFromMem(std::string texName, int xsize, int ysize, T
+ 
+ 	MemTex& tex = memTextures[texIdx];
+ 
++#ifndef HEADLESS
+ 	std::memcpy(tex.mem.data(), data, tex.mem.size());
++#else
++	// only the size is needed, to lay out the atlas
++	tex.mem.clear();
++	tex.mem.shrink_to_fit();
++#endif
+ 	return texIdx;
+ }
+ 
+@@ -185,11 +191,13 @@ bool CTextureAtlas::CreateTexture()
+ 		return false;
+ 	}
+ 
++#ifndef HEADLESS // the pages are only filled to be uploaded
+ 	// make spacing between textures black transparent to avoid ugly lines with linear filtering
+ 	std::vector<std::vector<uint8_t>> atlasPages(
+ 		numPages,
+ 		std::vector<uint8_t>(atlasSize.x * atlasSize.y * 4, 0)
+ 	);
++#endif
+ 
+ 	for (const MemTex& memTex: memTextures) {
+ 		auto it = atlasAllocator->FindEntry(memTex.names.front());
+@@ -199,13 +207,14 @@ bool CTextureAtlas::CreateTexture()
+ 			continue;
+ 
+ 		auto texCoords = atlasAllocator->GetTexCoordsCntr(it);
+-		const int xpos = static_cast<int>(pixCoords.x);
+-		const int ypos = static_cast<int>(pixCoords.y);
+-
+ 		for (const auto& name: memTex.names) {
+ 			textures[name] = texCoords;
+ 		}
+ 
++#ifndef HEADLESS
++		const int xpos = static_cast<int>(pixCoords.x);
++		const int ypos = static_cast<int>(pixCoords.y);
++
+ 		auto& atlasPage = atlasPages[pixCoords.pageNum];
+ 
+ 		for (int y = 0; y < memTex.ysize; ++y) {
+@@ -214,14 +223,17 @@ bool CTextureAtlas::CreateTexture()
+ 
+ 			memcpy(dst, src, memTex.xsize * 4);
+ 		}
++#endif
+ 	}
+ 
++#ifndef HEADLESS
+ 	if (debug) {
+ 		for (auto atIt = atlasPages.begin(); atIt != atlasPages.end(); ++atIt) {
+ 			CBitmap tex(atIt->data(), atlasSize.x, atlasSize.y);
+ 			tex.Save(fmt::format("{}-{}-{}x{}.png", name, std::distance(atlasPages.begin(), atIt), atlasSize.x, atlasSize.y), true);
+ 		}
+ 	}
++#endif
+ 
+ 	GL::TextureCreationParams tcp {
+ 		//make function re-entrant
+@@ -236,16 +248,20 @@ bool CTextureAtlas::CreateTexture()
+ 		atlasTex = std::make_unique<GL::Texture2DArray>(atlasSize, numPages, GL_RGBA8, tcp, true);
+ 		auto binding = atlasTex->ScopedBind();
+ 		const auto* atlasTexTyped = static_cast<GL::Texture2DArray*>(atlasTex.get());
++#ifndef HEADLESS
+ 		for (uint32_t pageNum = 0; pageNum < numPages; ++pageNum) {
+ 			atlasTexTyped->UploadImage(atlasPages[pageNum].data(), pageNum);
+ 		}
++#endif
+ 		atlasTexTyped->ProduceMipmaps();
+ 	}
+ 	else {
+ 		atlasTex = std::make_unique<GL::Texture2D     >(atlasSize, GL_RGBA8, tcp, true);
+ 		auto binding = atlasTex->ScopedBind();
+ 		const auto* atlasTexTyped = static_cast<GL::Texture2D*     >(atlasTex.get());
++#ifndef HEADLESS
+ 		atlasTexTyped->UploadImage(atlasPages.front().data());
++#endif
+ 		atlasTexTyped->ProduceMipmaps();
+ 	}
+ 
+@@ -311,8 +327,10 @@ void CTextureAtlas::ReloadTextures()
+ 		memTex.xsize = bitmap.xsize;
+ 		memTex.ysize = bitmap.ysize;
+ 		memTex.texType = RGBA32;
++#ifndef HEADLESS
+ 		memTex.mem.resize(bitmap.GetMemSize(), 0);
+ 		std::memcpy(memTex.mem.data(), bitmap.GetRawMem(), memTex.mem.size());
++#endif
+ 
+ 		for (const auto& texName : memTex.names) {
+ 			atlasAllocator->AddEntry(texName, int2(memTex.xsize, memTex.ysize));
+diff --git a/rts/Sim/Misc/LosMap.cpp b/rts/Sim/Misc/LosMap.cpp
+index 57cc5d56d9613922d0475e55d398dba07765ac81..be7de2a2c1c7f74f5cd6263474ef1e96e6a8ea3b 100644
+--- a/rts/Sim/Misc/LosMap.cpp
++++ b/rts/Sim/Misc/LosMap.cpp
+@@ -137,7 +137,8 @@ private:
+ 	// NOTE:
+ 	//   do we even need a table for *every* possible radius?
+ 	//   why not precalculate only the largest and subsample?
+-	std::array<LosTable, MAX_UNIT_SENSOR_RADIUS + 1> losTables;
++	//   grown by GenerateForLosSize to the largest radius asked for
++	std::vector<LosTable> losTables;
+ 
+ private:
+ 	static LosLine GetRay(int x, int y);
+@@ -155,7 +156,10 @@ void CLosTableHelper::GenerateForLosSize(size_t losSize)
+ {
+ 	RECOIL_DETAILED_TRACY_ZONE;
+ 	// guard against insane sight distances
+-	assert(losSize < losTables.size());
++	assert(losSize <= MAX_UNIT_SENSOR_RADIUS);
++
++	if (losSize >= losTables.size())
++		losTables.resize(losSize + 1);
+ 
+ 	if (losSize == 0)
+ 		return;
+diff --git a/rts/Sim/Path/QTPFS/NodeLayer.cpp b/rts/Sim/Path/QTPFS/NodeLayer.cpp
+index e64ec1172bb1e8515b791e49bc9effad5ab99670..ea89f56f6d79ae67eedaeab93472aca8b5fad940 100644
+--- a/rts/Sim/Path/QTPFS/NodeLayer.cpp
++++ b/rts/Sim/Path/QTPFS/NodeLayer.cpp
+@@ -65,11 +65,8 @@ void QTPFS::NodeLayer::Init(unsigned int layerNum) {
+ 
+ 	{
+ 		// chunks are reserved OTF
+-		nodeIndcs.clear();
+-		nodeIndcs.resize(POOL_TOTAL_SIZE);
+-
+-		std::for_each(nodeIndcs.begin(), nodeIndcs.end(), [&](const unsigned int& i) { nodeIndcs[&i - &nodeIndcs[0]] = &i - &nodeIndcs[0]; assert((size_t)(&i - &nodeIndcs[0]) < nodeIndcs.size()); });
+-		std::reverse(nodeIndcs.begin(), nodeIndcs.end());
++		freedNodeIndcs.clear();
++		numUsedNodeIndcs = 0;
+ 	}
+ 
+ 	curSpeedMods.resize(QTPFS_MAX_NODE_SIZE*QTPFS_MAX_NODE_SIZE,  0);
+diff --git a/rts/Sim/Path/QTPFS/NodeLayer.h b/rts/Sim/Path/QTPFS/NodeLayer.h
+index b05b0d0524b0451187d02992e04b9bf5a8b3756f..45b05475ad727c3961218b8fedcf18ac84550904 100644
+--- a/rts/Sim/Path/QTPFS/NodeLayer.h
++++ b/rts/Sim/Path/QTPFS/NodeLayer.h
+@@ -149,14 +149,21 @@ namespace QTPFS {
+ 		unsigned int AllocPoolNode(const INode* parent, unsigned int nn,  unsigned int x1, unsigned int z1, unsigned int x2, unsigned int z2) {
+ 			unsigned int idx = -1u;
+ 
+-			if (nodeIndcs.empty())
++			// Ids are handed out as if from a stack that starts out holding all of them with 0 on top: the id
++			// freed last comes first, and only when no freed id is left comes the lowest id never used so far.
++			if (!freedNodeIndcs.empty()) {
++				idx = freedNodeIndcs.back();
++				freedNodeIndcs.pop_back();
++			} else if (numUsedNodeIndcs < POOL_TOTAL_SIZE) {
++				idx = numUsedNodeIndcs++;
++			} else {
+ 				return idx;
++			}
+ 
+-			if (poolNodes[(idx = nodeIndcs.back()) / POOL_CHUNK_SIZE].empty())
++			if (poolNodes[idx / POOL_CHUNK_SIZE].empty())
+ 				poolNodes[idx / POOL_CHUNK_SIZE].resize(POOL_CHUNK_SIZE);
+ 
+ 			poolNodes[idx / POOL_CHUNK_SIZE][idx % POOL_CHUNK_SIZE].Init(parent, nn, x1, z1, x2, z2, idx);
+-			nodeIndcs.pop_back();
+ 
+ 			if (idx >= maxNodesAlloced) { maxNodesAlloced = idx + 1; }
+ 
+@@ -169,7 +176,7 @@ namespace QTPFS {
+ 
+ 		void FreePoolNode(unsigned int nodeIndex) {
+ 			//LOG("%s: [%p] free'ed id=%d", __func__, &poolNodes, nodeIndex);
+-			nodeIndcs.push_back(nodeIndex);
++			freedNodeIndcs.push_back(nodeIndex);
+ 			auto* curNode = GetPoolNode(nodeIndex);
+ 			curNode->DeactivateNode();
+ 		}
+@@ -221,7 +228,7 @@ namespace QTPFS {
+ 				}
+ 			}
+ 
+-			memFootPrint += (nodeIndcs.size() * sizeof(decltype(nodeIndcs)::value_type));
++			memFootPrint += (freedNodeIndcs.size() * sizeof(decltype(freedNodeIndcs)::value_type));
+ 			return memFootPrint;
+ 		}
+ 
+@@ -237,7 +244,7 @@ namespace QTPFS {
+ 		}
+ 
+ 		int GetNodeCount() const {
+-			return POOL_TOTAL_SIZE - nodeIndcs.size();
++			return numUsedNodeIndcs - freedNodeIndcs.size();
+ 		}
+ 
+ 		int GetNodelayer() const {
+@@ -259,8 +266,11 @@ namespace QTPFS {
+ 			     + (x / NODE_CACHE_SECTOR_STRIDE);
+ 		}
+ 
+-		std::vector<QTNode> poolNodes[16];
+-		std::vector<unsigned int> nodeIndcs;
++		// small chunks: a layer's last chunk is mostly unused, and there are dozens of layers
++		std::vector<QTNode> poolNodes[512];
++
++		std::vector<unsigned int> freedNodeIndcs; // a stack, see AllocPoolNode
++		unsigned int numUsedNodeIndcs = 0;        // ids from here on were never handed out
+ 
+ 		std::vector<INode*> selectedNodes;
+ 		std::vector<INode*> openNodes;
+diff --git a/rts/Sim/Path/QTPFS/PathThreads.h b/rts/Sim/Path/QTPFS/PathThreads.h
+index fd0467538e647a1bb23b2554a04622cf3b210989..e771450781d107048cd62b91f54490da2725697c 100644
+--- a/rts/Sim/Path/QTPFS/PathThreads.h
++++ b/rts/Sim/Path/QTPFS/PathThreads.h
+@@ -47,12 +47,19 @@ namespace QTPFS {
+             denseData.reserve(denseSize);
+         }
+ 
++        // Makes room for node ids below sparseSize, never shrinks. New entries hold generation 0, which
++        // InitNewSearch() never leaves as the current one, so they count as not set.
++        void GrowSparseIndex(size_t sparseSize) {
++            if (sparseSize > sparseIndex.size())
++                sparseIndex.resize(sparseSize, 0);
++        }
++
+         void InitNewSearch() {
+             // ZoneScopedN("SparseData::InitNewSearch");
+             currentGeneration = (currentGeneration + 1) % (1u << GEN_BITS);
+             if (currentGeneration == 0) {
+                 // generation wrapped around, need to clear sparseIndex to avoid confusion with old generations
+-                Reset(POOL_TOTAL_SIZE);
++                Reset(sparseIndex.size());
+                 currentGeneration = 1; // start from 1 to avoid confusion with default-initialized values in sparseIndex
+             } else
+                 denseData.reset();
+@@ -165,7 +172,7 @@ namespace QTPFS {
+             /*,*/ : threadId(curThreadId)
+         {
+             for (int i=0; i<SEARCH_DIRECTIONS; ++i) {
+-                allSearchedNodes[i].Reset(POOL_TOTAL_SIZE);
++                allSearchedNodes[i].Reset(nodeCount);
+             }
+         }
+ 
+@@ -177,8 +184,9 @@ namespace QTPFS {
+             constexpr size_t tmpNodeStoreInitialReserve = 128;
+ 
+             for (int i=0; i<SEARCH_DIRECTIONS; ++i) {
++                allSearchedNodes[i].GrowSparseIndex(sparseSize); // node layers grow during the game
+                 allSearchedNodes[i].InitNewSearch();
+-                allSearchedNodes[i].denseData.reserve(denseSize);
++                allSearchedNodes[i].denseData.reserve_chunk_index_capacity(denseSize); // the chunks come as they are needed
+             }
+             tmpNodesStore.reserve(tmpNodeStoreInitialReserve);
+             ResetQueue();
+diff --git a/rts/build/cmake/Wasm/RecoilWasm.cmake b/rts/build/cmake/Wasm/RecoilWasm.cmake
+index 5112005ee0dbaa912b6b800f7e4c717fb96e50c0..addd7fe835b1b8e5815ab469b6fb608d1a553f3c 100644
+--- a/rts/build/cmake/Wasm/RecoilWasm.cmake
++++ b/rts/build/cmake/Wasm/RecoilWasm.cmake
+@@ -77,6 +77,8 @@ set(sources_engine_System_Threading_Wasm
+ # - main() runs on a pthread, so the browser main thread (or node's) stays free.
+ # - 128 MB at start (static data alone is ~40 MB), growable up to
+ #   RECOIL_WASM_MAXIMUM_MEMORY.
++# - It grows in steps of 16 MB: Emscripten's default asks for a fifth more than
++#   is needed, up to 96 MB.
+ # - malloc aborts when memory runs out instead of returning NULL: a write
+ #   through NULL does not trap in wasm, it overwrites static data.
+ # - Emscripten's allocator, RECOIL_WASM_MALLOC. mimalloc is the default;
+@@ -93,6 +95,7 @@ set(RECOIL_WASM_LINK_FLAGS
+ 	-sALLOW_MEMORY_GROWTH=1
+ 	-sINITIAL_MEMORY=128MB
+ 	-sMAXIMUM_MEMORY=${RECOIL_WASM_MAXIMUM_MEMORY}
++	-sMEMORY_GROWTH_LINEAR_STEP=16MB
+ 	-sSTACK_SIZE=8MB
+ 	-sDEFAULT_PTHREAD_STACK_SIZE=2MB
+ 	-sABORTING_MALLOC=1
+@@ -108,6 +111,9 @@ set(RECOIL_WASM_NODE_LINK_FLAGS -sNODERAWFS=1)
+ # read-only WORKERFS mount (read on demand from File objects, never copied into
+ # wasm memory), the write directory in memory. wasmMemory is exported for the
+ # page's memory figure.
++# The page may also pass a wasmMemory of its own, with a lower
++# maximum (a phone cannot reserve 16 GB): Emscripten's default list of what it
++# takes from the page, without the canvas and status entries, plus that.
+ set(RECOIL_WASM_WEB_LINK_FLAGS
+ 	-sENVIRONMENT=web,worker
+ 	-sMODULARIZE=1
+@@ -115,6 +121,7 @@ set(RECOIL_WASM_WEB_LINK_FLAGS
+ 	-sEXPORT_NAME=createSpringHeadless
+ 	-lworkerfs.js
+ 	-sEXPORTED_RUNTIME_METHODS=FS,WORKERFS,wasmMemory
++	-sINCOMING_MODULE_JS_API=ENVIRONMENT,arguments,instantiateWasm,locateFile,noExitRuntime,noInitialRun,onAbort,onExit,onRuntimeInitialized,postRun,preInit,preRun,print,printErr,stderr,stdin,stdout,thisProgram,wasm,websocket,wasmMemory
+ )
+ if(RECOIL_WASM_ENV STREQUAL "web")
+ 	list(APPEND RECOIL_WASM_LINK_FLAGS ${RECOIL_WASM_WEB_LINK_FLAGS})

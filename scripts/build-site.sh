@@ -4,8 +4,8 @@
 # run apart: a build shared by every site (--build-only), then one site's configuration
 # (--from-build).
 #
-# Usage: scripts/build-site.sh --data URL [--data URL...] --out DIR [--maps DIR] [--engine URL... [--engine-barb URL...]] [--feedback URL] [--conversions PATH] [--finer-models URL] [--source URL] [--events URL] [--views URL] [--web-analytics TOKEN] [--indexable ORIGIN] [--online]
-#        scripts/build-site.sh --build-only --out DIR [--engine URL... [--engine-barb URL...]]
+# Usage: scripts/build-site.sh --data URL [--data URL...] --out DIR [--maps DIR] [--engine URL... [--engine-barb URL...] [--engine-light URL...]] [--feedback URL] [--conversions PATH] [--finer-models URL] [--source URL] [--events URL] [--views URL] [--web-analytics TOKEN] [--indexable ORIGIN] [--online]
+#        scripts/build-site.sh --build-only --out DIR [--engine URL... [--engine-barb URL...] [--engine-light URL...]]
 #        scripts/build-site.sh --from-build DIR --data URL [--data URL...] --out DIR [the site's options]
 #   --build-only           a build only (DIR: build.json, site/, maps/); prints its id
 #   --from-build DIR       the site from the build in DIR; no --engine, no --maps
@@ -14,6 +14,8 @@
 #   --engine URL           a published engine package, once per supported version; enables
 #                          engine replays (without it: recorded replays only)
 #   --engine-barb URL      the BARb build for an --engine's version, at most one per version
+#   --engine-light URL     the light engine for an --engine's version, at most one per version: the
+#                          games outside BAR's lobby run it
 #   --out DIR              the site (must not exist)
 #   --maps DIR             source maps, never served (must not exist; default DIR.maps)
 #   --feedback URL         feedback form endpoint (site path or https); off without it
@@ -45,7 +47,7 @@ INDEXABLE=()
 ONLINE=()
 
 usage() {
-  die "usage: $0 [--build-only | --from-build DIR] --data URL [--data URL...] --out DIR [--maps DIR] [--engine URL... [--engine-barb URL...]] [--feedback URL] [--conversions PATH] [--finer-models URL] [--source URL] [--events URL] [--views URL] [--web-analytics TOKEN] [--indexable ORIGIN] [--online]"
+  die "usage: $0 [--build-only | --from-build DIR] --data URL [--data URL...] --out DIR [--maps DIR] [--engine URL... [--engine-barb URL...] [--engine-light URL...]] [--feedback URL] [--conversions PATH] [--finer-models URL] [--source URL] [--events URL] [--views URL] [--web-analytics TOKEN] [--indexable ORIGIN] [--online]"
 }
 
 parse_args() {
@@ -60,6 +62,7 @@ parse_args() {
         ;;
       --engine) ENGINE+=(--engine "$(option_value "$@")") ;;
       --engine-barb) ENGINE+=(--engine-barb "$(option_value "$@")") ;;
+      --engine-light) ENGINE+=(--engine-light "$(option_value "$@")") ;;
       --feedback) FEEDBACK=(--feedback "$(option_value "$@")") ;;
       --conversions) CONVERSIONS=(--conversions "$(option_value "$@")") ;;
       --finer-models) FINER_MODELS=(--finer-models "$(option_value "$@")") ;;

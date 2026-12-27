@@ -1,9 +1,10 @@
-// Downloads a room's game while its players wait, with the site's default engine.
-// The plain build is enough: the BARb build differs only in its own files.
+// Downloads a room's game while its players wait, with the site's default engine: the light one
+// for a room by link, the version's own for a room on BAR's lobby.
+// The plain build is enough there: the BARb build differs only in its own files.
 
 import { allowedOrigins } from "../../shared/own-address.mjs";
 import { pagesOf } from "../../shared/page-addresses.mjs";
-import { defaultEngine } from "../../shared/site-engines.mjs";
+import { defaultEngine, engineBuild } from "../../shared/site-engines.mjs";
 import { engineArch, engineDevice } from "../../ui/engine-support.mjs";
 import { createWarmer, warmRequest } from "../replay/warm-up.mjs";
 import { FIXED_SETUP } from "../skirmish/setup.mjs";
@@ -16,7 +17,9 @@ const simWorker = () =>
 
 export function createRoomWarmer(site, options = {}) {
   const { here = globalThis.location.href, makeWorker = simWorker, onShare = () => {} } = options;
-  const manifest = new URL(defaultEngine(site)?.manifest ?? "/manifest.json", here).href;
+  const { lobby = true } = options;
+  const engine = engineBuild(defaultEngine(site), { lobby });
+  const manifest = new URL(engine?.manifest ?? "/manifest.json", here).href;
   const arch = engineArch(null, engineDevice(), true);
   const origins = allowedOrigins(here, site);
   const warmer = createWarmer(
@@ -37,7 +40,7 @@ export function createRoomWarmer(site, options = {}) {
 export function siteRoomWarmer(site, options = {}) {
   const pages = pagesOf(new URLSearchParams(), options.here ?? globalThis.location.href, site);
   const store = { content: pages.content, fallbacks: pages.contentFallbacks ?? [] };
-  const warming = createRoomWarmer(site, options);
+  const warming = createRoomWarmer(site, { ...options, lobby: false });
   return {
     map: (name) => warming.warm({ game: FIXED_SETUP.game, map: name }, store),
     stop: warming.stop,

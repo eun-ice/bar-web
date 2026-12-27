@@ -4,6 +4,7 @@
 // well, the replay, its game and map come from a content source (sources.mjs).
 // Messages from the page, {manifest, ...}:
 //   arch           wasm64 (default) or wasm32
+//   phone          true: a 64-bit engine gets a smaller memory maximum (engine-memory.mjs)
 //   replay, source the replay link and its content source: {kind: "http", base},
 //                  {kind: "folder", handle}, {kind: "files", files} or {kind: "opfs", path}
 //   api            the replay API's address (tests)
@@ -43,6 +44,7 @@ import { backgroundMode, backgroundPlan } from "./background-plan.mjs";
 import { createBlockCache } from "./block-cache.mjs";
 import * as engineFs from "./engine-fs.mjs";
 import { EngineLogFilter } from "./engine-log-filter.mjs";
+import { engineMemory } from "./engine-memory.mjs";
 import { enginePhaseOf } from "./engine-phase.mjs";
 import { errorText } from "./error-text.mjs";
 import { fallbackSummary, installFallback } from "./fallback.mjs";
@@ -388,6 +390,7 @@ function startEngine(createEngine, setup) {
   const config = {
     ...engineFs.wasmLocator(setup.wasm),
     instantiateWasm: setup.program.instantiateWasm,
+    ...setup.memory,
     ...(setup.websocket ? websocketConfig(setup.websocket) : {}),
     arguments: setup.arguments,
     print: logEngine,
@@ -653,6 +656,7 @@ async function run(request) {
   const engine = startEngine(createEngine, {
     wasm: manifest.wasm,
     program: program(manifest, files.programBytes),
+    memory: engineMemory({ arch, phone: request.phone }),
     arguments: engineFs.engineArguments(manifest.dataDir, {
       onlyLocal: !request.spectate && !request.hostRoom,
     }),

@@ -83,11 +83,13 @@ test("a page runs wasm64 where the browser has 64-bit memory, else wasm32 where 
   assert.equal(engineArch(null, { ...DESKTOP, memory64: false }, false), WASM64);
 });
 
-test("a phone that tells under 8 GB runs wasm32 where it is offered", () => {
+test("a phone that tells under 8 GB, or nothing, runs wasm32 where it is offered", () => {
   const phone = (deviceMemory) => ({ ...DESKTOP, coarse: true, deviceMemory });
   assert.equal(engineArch(null, phone(4), true), WASM32);
   assert.equal(engineArch(null, phone(8), true), WASM64);
-  assert.equal(engineArch(null, phone(undefined), true), WASM64);
+  assert.equal(engineArch(null, phone(undefined), true), WASM32);
+  assert.equal(engineArch(null, phone(undefined), false), WASM64);
+  assert.equal(engineArch(null, { ...DESKTOP, deviceMemory: undefined }, true), WASM64);
   assert.equal(engineArch(null, phone(4), false), WASM64);
   assert.equal(engineArch(null, { ...DESKTOP, deviceMemory: 4 }, true), WASM64);
 });

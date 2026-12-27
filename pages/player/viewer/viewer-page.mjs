@@ -12,7 +12,7 @@ import { allowedAddress, allowedOrigins, ownOrigin } from "../../shared/own-addr
 import { pagesOf } from "../../shared/page-addresses.mjs";
 import { replayIdInPath } from "../../shared/replay-id.mjs";
 import { readSite } from "../../shared/site-config.mjs";
-import { askedEngine } from "../../shared/site-engines.mjs";
+import { askedEngine, engineBuild } from "../../shared/site-engines.mjs";
 import { engineDevice } from "../../ui/engine-support.mjs";
 import { RESTARTS_REPLAY, startReleaseNotice } from "../../ui/release-notice.mjs";
 import { startUsage } from "../../usage/index.mjs";
@@ -22,7 +22,7 @@ import { useReplayDefaults } from "../features/range-settings.mjs";
 import { replayRequest, requestAddresses } from "../replay/entry.mjs";
 import { NotListed } from "../replay/replay-link.mjs";
 import { sourceFromParams } from "../replay/source-param.mjs";
-import { requireSameRelease } from "../spectate/handover.mjs";
+import { onLobby, requireSameRelease } from "../spectate/handover.mjs";
 import { PageProblem, refusalProblem, showPageProblem } from "../ui/page-problem.mjs";
 import { askDownload } from "./download-ask.mjs";
 import { asksForLink, viewerArch, watchesLive } from "./engine-build.mjs";
@@ -55,7 +55,8 @@ async function pageAddresses(here = location.href) {
   if (asksForLink(params, site)) params.set("replay", ""); // as replay= empty: the link form
   const own = { origins: ownOrigin(here), shape: "json", what: "manifest=" };
   const asked = params.get("engine");
-  const engine = askedEngineOrProblem(site, asked, askedEngine(site, asked));
+  const version = askedEngineOrProblem(site, asked, askedEngine(site, asked));
+  const engine = engineBuild(version, { lobby: onLobby(params) });
   const fallback = engine?.manifest ?? "manifest.json";
   const manifest = allowedAddress(params.get("manifest") ?? fallback, here, own);
   const origins = allowedOrigins(here, site);
@@ -142,7 +143,7 @@ async function startPage(page, elements, harness) {
       manifest,
       page,
       pageOptions(request, harness),
-      { ...request, arch, thumbs, filesKept },
+      { ...request, arch, phone: engineDevice().coarse, thumbs, filesKept },
       harness,
     );
   const moved = otherVersion(window.result, site, engine?.version);

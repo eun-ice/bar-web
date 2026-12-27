@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # The site engine package's key: `<engine tag>-i<live version>-<hash>`, the hash being the
 # first 16 hex digits of a SHA-256 over every tracked input of build-site-engine.sh, without the
-# files of engine/ that no page's build reads (NOT_IN_PACKAGE). Same key, same package. The BARb package's key ends in -barb.
+# files of engine/ that no page's build reads (NOT_IN_PACKAGE). Same key, same package. The BARb package's key ends in -barb,
+# the light engine's in -light.
 #
-# Usage: scripts/engine-key.sh [--barb | --list]   (--list prints the tracked input files)
+# Usage: scripts/engine-key.sh [--barb | --light | --list]   (--list prints the tracked input files)
 
 set -euo pipefail
 source "$(dirname "$0")/engine-lib.sh"
@@ -52,8 +53,9 @@ main() {
   case "$*" in
     "") ;;
     --barb) suffix=-barb ;;
+    --light) suffix=-light; export ENGINE_EDITION=light ;;
     --list) list_inputs | sort; return ;;
-    *) die "usage: $0 [--barb | --list]" ;;
+    *) die "usage: $0 [--barb | --light | --list]" ;;
   esac
   local tag
   tag=$(upstream_field tag)
