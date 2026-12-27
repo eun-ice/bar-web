@@ -18,6 +18,11 @@ import {
 } from "../skirmish/widgets/luaui-data-source.mjs";
 import { PAUSE_FILE, PAUSE_PATH, PAUSE_URL } from "../skirmish/widgets/luaui-pause.mjs";
 import {
+  START_UNIT_FILE,
+  START_UNIT_PATH,
+  startUnitWidget,
+} from "../skirmish/widgets/luaui-start-unit.mjs";
+import {
   NET_PLAYER_FILE,
   NET_PLAYER_PATH,
   netPlayerWidget,
@@ -44,6 +49,7 @@ const WHITELISTED = [
   AUTO_READY_FILE,
   NET_PLAYER_FILE,
   PAUSE_FILE,
+  START_UNIT_FILE,
 ];
 
 // The replay logger (engine/widgets/sync_logger.lua, written by engine-fs.mjs): ends a net
@@ -60,6 +66,9 @@ function readyWidgets({ autoReady, netPlayer, probes }) {
     ];
   return autoReady === false ? [] : [AUTO_READY];
 }
+
+const startUnit = ({ startUnit: unit }) =>
+  unit ? [{ path: START_UNIT_PATH, text: startUnitWidget(unit) }] : [];
 
 function whitelist(own, extra = []) {
   return {
@@ -93,11 +102,12 @@ function barUi(own, uiOptions) {
 // (startpostype 2) at once; the skirmish, where the player places it, leaves it out.
 // `netPlayer`: a net game's player (luaui-net-player.mjs), readied as `autoReady` says,
 // measuring the orders' round trip unless `probes` is false.
+// `startUnit`: the commander to tell the game before it begins (luaui-start-unit.mjs).
 // `logger`: the replay logger runs beside BAR's panels.
 export function luaUIReplacement(mode, settings, uiOptions = {}) {
   if (luaUIIsOff(settings) || mode === "stub" || !LUAUI_MODES.includes(mode))
     return { entry: ENTRY_STUB, handler: { path: HANDLER_PATH, text: HANDLER }, files: [] };
-  const own = [DATA_SOURCE, PAUSE, ...readyWidgets(uiOptions)];
+  const own = [DATA_SOURCE, PAUSE, ...readyWidgets(uiOptions), ...startUnit(uiOptions)];
   if (mode === "whitelist") return whitelist(own, uiOptions.netPlayer ? [LOGGER_FILE] : []);
   if (mode === "barui") return barUi(own, uiOptions);
   return null;

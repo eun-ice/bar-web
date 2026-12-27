@@ -40,6 +40,7 @@ import { HOST_PORT, startScriptOf } from "../skirmish/setup.mjs";
 import { bringSnapshot, describeRun, snapshotFor } from "../snapshot/find.mjs";
 import { lazyFile } from "../snapshot/lazy-file.mjs";
 import { gameGoesOn, resumeFrom, snapshotConfig } from "../snapshot/resume.mjs";
+import { bakedSetup, commanderToTell } from "../snapshot/side.mjs";
 import { gameLoaded, planSnapshot, takeSnapshot } from "../snapshot/take.mjs";
 import {
   networkClientSettings,
@@ -619,11 +620,12 @@ function program(manifest, plannedBytes = 0) {
 }
 
 // What stands in for the game's LuaUI: its entry file, and the texts it finds in the write directory.
-async function luaUIOf(request, settings) {
+async function luaUIOf(request, settings, startUnit) {
   const luaUI = luaUIReplacement(luaUIModeOf(request), settings, {
     ...request.uiOptions,
     autoReady: request.placeStart !== true,
     netPlayer: request.play === true,
+    startUnit,
   });
   const files = await Promise.all(
     (luaUI?.files ?? []).map(async ({ path, text, url }) => ({
@@ -635,8 +637,8 @@ async function luaUIOf(request, settings) {
 }
 
 // (snapshot/description.mjs) Without LuaUI and its settings: it is loaded where the game goes on.
-function describeSetup(request, manifest, { engineArguments, runFiles }) {
-  const files = runFiles({ script: startScriptOf(request.setup) });
+function describeSetup(request, manifest, engineArguments) {
+  const files = engineFs.runFiles({ script: startScriptOf(bakedSetup(request.setup)) });
   return describeRun({
     manifestUrl: request.manifest,
     arch: manifest.arch,
@@ -669,7 +671,12 @@ async function gameInputs(manifest, request, description, settings) {
   return { inputs: await runInputs(manifest, request), snapshot: null };
 }
 
-async function run(request) {
+// A snapshot is made of the setup that its description names.
+const askedRun = (request) =>
+  request.takeSnapshot ? { ...request, setup: bakedSetup(request.setup) } : request;
+
+async function run(asked) {
+  const request = askedRun(asked);
   const { manifest: manifestUrl, defaultSettings, interfaceSettings } = request;
   const timings = { started: performance.now() };
   const arch = request.arch ?? WASM64;
@@ -689,18 +696,17 @@ async function run(request) {
   const engineArguments = engineFs.engineArguments(manifest.dataDir, {
     onlyLocal: !request.spectate && !request.hostRoom,
   });
-  const luaUI = await luaUIOf(request, settings);
-  const texts = { ...luaUI.texts, widget: await fetchText(manifest.widget), speed: manifest.speed };
-  const runFiles = (rest) => engineFs.runFiles({ ...texts, stopFrame: request.frames, ...rest });
   const description = request.setup
-    ? await describeSetup(request, manifest, { engineArguments, runFiles })
+    ? await describeSetup(request, manifest, engineArguments)
     : null;
+  const widget = await fetchText(manifest.widget);
   const { inputs, snapshot } = await gameInputs(manifest, request, description, settings);
   if (inputs.refusal) return { replayInfo: inputs.info, refused: true, error: inputs.refusal };
   const { files } = inputs;
   const expected = live
     ? { replay: null, lastFrame: SKIRMISH_FRAMES, demo: [] }
     : expectedUntil(inputs.expected, request.frames);
+  const luaUI = await luaUIOf(request, settings, snapshot && commanderToTell(request.setup));
   const script = await liveScript(request, files.mounts, inputs.demoFile);
   if (luaUI.entry && inputs.sdpFiles)
     files.mounts[CONTENT_MOUNT] = await withLuaUIStub(
@@ -747,6 +753,15 @@ async function run(request) {
       )
     : null;
   mark("helper");
+  const runFiles = engineFs.runFiles({
+    ...luaUI.texts,
+    widget,
+    speed: manifest.speed,
+    stopFrame: request.frames,
+    demoFile: inputs.demoFile,
+    script,
+  });
+  const written = { files: runFiles, settings };
   const blockCache = manifest.blockCache ? createBlockCache(manifest.blockCache) : null;
   const engine = startEngine(createEngine, {
     wasm: manifest.wasm,
@@ -758,7 +773,6 @@ async function run(request) {
     prepare: (m) => {
       for (const [mount, blobs] of Object.entries(files.mounts))
         engineFs.mountReadOnly(m, mount, blobs);
-      const written = { files: runFiles({ demoFile: inputs.demoFile, script }), settings };
       if (files.helper) files.helper.call = failingAsRead(m, waitingNoted(helper.call));
       if (snapshot) {
         resumeFrom(snapshot, m, poolThreads(settings));

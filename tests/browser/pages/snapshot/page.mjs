@@ -5,6 +5,7 @@
 //   mode=resume   go on from the snapshot that the data host has of this game, start and play
 //   frames=N      the game ends at this frame (baked into a snapshot, as are logger and seed)
 //   logger=1      write each frame's checksum
+//   side=Cortex   the player's side (default the setup's)
 //   seed=N        the engine's random numbers
 //   settle=MS     time between the load and the start or the snapshot (default 3000)
 //   manifest, wasm, workers
@@ -31,6 +32,7 @@ function optionsFrom(params) {
     mode: params.get("mode") ?? "play",
     arch: params.get("wasm") === "64" ? WASM64 : WASM32,
     frames: number("frames", 0),
+    side: params.get("side"),
     logger: params.get("logger") === "1",
     settle: number("settle", 3000),
     workers: number("workers", 4),
@@ -45,7 +47,8 @@ async function requestOf(options) {
   const start = startOfBarConfig(undefined, undefined, await barDefaults());
   const limits = options.arch === WASM32 ? { maxUnits: WASM32_MAX_UNITS } : {};
   const seed = options.seed ? { seed: options.seed } : {};
-  const setup = { ...setupOf(DEFAULT_CHOICES), ...limits, ...seed };
+  const side = options.side ? { faction: options.side } : {};
+  const setup = { ...setupOf(DEFAULT_CHOICES), ...limits, ...seed, ...side };
   const { manifest, arch, source, workers } = options;
   const request = workerRequest(
     manifest,
