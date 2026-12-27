@@ -345,10 +345,18 @@ index 633ceb0f31a70d840445fdca1f0996dddd04564d..bfe7f100fa17e6b4d4e4f4f088dfb5cb
  	constexpr int TILE_MIP_OFFSET[] = {0, 512, 512+128, 512+128+32};
  	constexpr int BLOCK_SIZE = 32;
 diff --git a/rts/Net/GameServer.cpp b/rts/Net/GameServer.cpp
-index 56ebe8b8403c72800ffbdcc2f773aba7fb7d2a6c..f70a7a6433593aaf860dd896ac6498cc24544d30 100644
+index 56ebe8b8403c72800ffbdcc2f773aba7fb7d2a6c..dfd470fe83f15e1f4bde60511737bcde36498d49 100644
 --- a/rts/Net/GameServer.cpp
 +++ b/rts/Net/GameServer.cpp
-@@ -2777,6 +2777,8 @@ void CGameServer::UpdateLoop()
+@@ -3,6 +3,7 @@
+ #include "System/Net/UDPListener.h"
+ #include "System/Net/UDPConnection.h"
+ 
++#include <random>
+ #include <functional>
+ 
+ #if defined DEDICATED || defined DEBUG
+@@ -2777,6 +2778,8 @@ void CGameServer::UpdateLoop()
  		Threading::SetAffinity(~0);
  
  		while (!quitServer) {
@@ -357,7 +365,7 @@ index 56ebe8b8403c72800ffbdcc2f773aba7fb7d2a6c..f70a7a6433593aaf860dd896ac6498cc
  
  			if (udpListener != nullptr)
  				udpListener->Update(loopSleepTime);
-@@ -2814,6 +2816,32 @@ void CGameServer::UpdateLoop()
+@@ -2814,6 +2817,34 @@ void CGameServer::UpdateLoop()
  }
  
  
@@ -380,6 +388,8 @@ index 56ebe8b8403c72800ffbdcc2f773aba7fb7d2a6c..f70a7a6433593aaf860dd896ac6498cc
 +	if (gameHasStarted || demoReader)
 +		return;
 +
++	// the generator is as it was in the snapshot
++	rng.Seed(std::random_device{}());
 +	// the seed always after the id: the game seeds its random numbers from the id
 +	GenerateAndSendGameID();
 +	rng.Seed(gameID.intArray[0] ^ gameID.intArray[1] ^ gameID.intArray[2] ^ gameID.intArray[3]);
@@ -1358,7 +1368,7 @@ index 0000000000000000000000000000000000000000..3adaf70c9ad8d5d6843ce1c49441716b
 +}
 diff --git a/rts/System/Platform/Wasm/Snapshot.js b/rts/System/Platform/Wasm/Snapshot.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..4f43055dce391ce04c4a8f29bad0ea8024b0ad9d
+index 0000000000000000000000000000000000000000..6ae99711036b935742e4af8fd36f8487271e4845
 --- /dev/null
 +++ b/rts/System/Platform/Wasm/Snapshot.js
 @@ -0,0 +1,51 @@
@@ -1402,15 +1412,15 @@ index 0000000000000000000000000000000000000000..4f43055dce391ce04c4a8f29bad0ea80
 +  $adoptSnapshot: (threads, prepare) => {
 +    var runtime = _emscripten_main_runtime_thread_id();
 +    _emscripten_stack_init();
-+    stackRestore(_recoil_threads_runtime_stack());
++    stackRestore({{{ from64Expr('_recoil_threads_runtime_stack()') }}});
 +    __emscripten_thread_init(runtime, !ENVIRONMENT_IS_WORKER, 1, 1, 0, 0);
 +    _recoil_threads_adopt_runtime();
 +    __emscripten_thread_mailbox_await(runtime);
 +    prepare();
-+    var startRoutine = _recoil_snapshot_restored(threads);
++    var startRoutine = {{{ from64Expr('_recoil_snapshot_restored(threads)') }}};
 +    _recoil_threads_prepare_engine();
 +    runtimeKeepalivePush();
-+    spawnThread({startRoutine, arg: 0, pthread_ptr: _recoil_threads_engine(), transferList: []});
++    spawnThread({startRoutine, arg: 0, pthread_ptr: {{{ from64Expr('_recoil_threads_engine()') }}}, transferList: []});
 +  },
 +});
 diff --git a/rts/System/Platform/Wasm/SnapshotThreads.c b/rts/System/Platform/Wasm/SnapshotThreads.c
@@ -1606,7 +1616,7 @@ index 5c9f5abc6c83e161db7bb263d99d499cbfd49a8d..1d344b5dfa2e46c6587b49757c466666
  			input.PushEvents();
  
 diff --git a/rts/build/cmake/Wasm/RecoilWasm.cmake b/rts/build/cmake/Wasm/RecoilWasm.cmake
-index 5112005ee0dbaa912b6b800f7e4c717fb96e50c0..3994d690fca3a38398a65fab5f0d3c26382f754a 100644
+index 5112005ee0dbaa912b6b800f7e4c717fb96e50c0..ee9dc553c4e76106ba77829483a0f4fab8f77124 100644
 --- a/rts/build/cmake/Wasm/RecoilWasm.cmake
 +++ b/rts/build/cmake/Wasm/RecoilWasm.cmake
 @@ -63,6 +63,8 @@ set(RECOIL_WASM_LINUX_DIR "${CMAKE_SOURCE_DIR}/rts/System/Platform/Linux")
@@ -1655,16 +1665,18 @@ index 5112005ee0dbaa912b6b800f7e4c717fb96e50c0..3994d690fca3a38398a65fab5f0d3c26
  )
  if(RECOIL_WASM_ENV STREQUAL "web")
  	list(APPEND RECOIL_WASM_LINK_FLAGS ${RECOIL_WASM_WEB_LINK_FLAGS})
-@@ -206,3 +216,12 @@ function(recoil_wasm_link_static_ai)
+@@ -206,3 +216,14 @@ function(recoil_wasm_link_static_ai)
  	target_link_libraries(engine-headless recoil_wasm_static_ai)
  endfunction()
  cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL recoil_wasm_link_static_ai)
 +
 +# SnapshotThreads.c reads Emscripten's thread struct, which only its own libc's headers declare.
-+function(recoil_wasm_snapshot_includes)
++# The engine is linked again when Snapshot.js changes.
++function(recoil_wasm_snapshot)
 +	set(lib "${EMSCRIPTEN_ROOT_PATH}/system/lib")
 +	set_source_files_properties("${RECOIL_WASM_PLATFORM_DIR}/SnapshotThreads.c"
 +		TARGET_DIRECTORY engine-headless PROPERTIES COMPILE_OPTIONS
 +		"-I${lib}/libc/musl/src/internal;-I${lib}/libc/musl/src/include;-I${lib}/libc/musl/arch/emscripten;-I${lib}/pthread")
++	set_property(TARGET engine-headless APPEND PROPERTY LINK_DEPENDS "${RECOIL_WASM_PLATFORM_DIR}/Snapshot.js")
 +endfunction()
-+cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL recoil_wasm_snapshot_includes)
++cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL recoil_wasm_snapshot)
