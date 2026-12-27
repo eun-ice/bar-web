@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { imageParts, PAGE_BYTES, readImage, usedRuns } from "./image.mjs";
+import { headOf, imageParts, PAGE_BYTES, readImage, usedRuns } from "./image.mjs";
 
 const memoryWith = (pages, used) => {
   const memory = new Uint8Array(pages * PAGE_BYTES);
@@ -55,4 +55,9 @@ test("another file is refused", async () => {
     readImage(streamOf([new Uint8Array(100)]), () => null),
     /not a snapshot/,
   );
+});
+
+test("the head can be read alone", async () => {
+  const parts = imageParts(memoryWith(4, [2]), { threads: 3 });
+  assert.equal((await headOf(streamOf(parts.slice(0, 2)))).threads, 3);
 });

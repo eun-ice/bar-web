@@ -1368,10 +1368,10 @@ index 0000000000000000000000000000000000000000..3adaf70c9ad8d5d6843ce1c49441716b
 +}
 diff --git a/rts/System/Platform/Wasm/Snapshot.js b/rts/System/Platform/Wasm/Snapshot.js
 new file mode 100644
-index 0000000000000000000000000000000000000000..6ae99711036b935742e4af8fd36f8487271e4845
+index 0000000000000000000000000000000000000000..7f4a35d48a4c646f5b85ee63c2abe398ca575243
 --- /dev/null
 +++ b/rts/System/Platform/Wasm/Snapshot.js
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,55 @@
 +/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
 +
 +// The page's side of a memory snapshot (Snapshot.cpp), for Emscripten's --js-library.
@@ -1400,6 +1400,7 @@ index 0000000000000000000000000000000000000000..6ae99711036b935742e4af8fd36f8487
 +    'emscripten_main_runtime_thread_id',
 +    '_emscripten_thread_init',
 +    '_emscripten_thread_mailbox_await',
++    '_emscripten_check_mailbox',
 +    '$stackRestore',
 +    'recoil_threads_runtime_stack',
 +    'recoil_threads_adopt_runtime',
@@ -1417,6 +1418,9 @@ index 0000000000000000000000000000000000000000..6ae99711036b935742e4af8fd36f8487
 +    _recoil_threads_adopt_runtime();
 +    __emscripten_thread_mailbox_await(runtime);
 +    prepare();
++    // A message may have been under way when the memory was copied: it is marked as announced, and
++    // while it is, none is announced again.
++    __emscripten_check_mailbox();
 +    var startRoutine = {{{ from64Expr('_recoil_snapshot_restored(threads)') }}};
 +    _recoil_threads_prepare_engine();
 +    runtimeKeepalivePush();

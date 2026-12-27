@@ -87,6 +87,9 @@ async function readHead(filler) {
   return JSON.parse(new TextDecoder().decode(text));
 }
 
+// The head alone: what the image was made from.
+export const headOf = (stream) => readHead(new Filler(stream));
+
 // Reads an image from a stream of bytes. `makeMemory(head)` gives the memory's bytes, all zero,
 // once the head is there. Answers the head with the files' contents.
 export async function readImage(stream, makeMemory) {

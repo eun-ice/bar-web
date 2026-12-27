@@ -11,6 +11,9 @@
 #                                             run clears it above BAR_WEB_PROFILE_LIMIT_GB (default 5)
 #        scripts/browser-test.sh --phone [--host] --recording DIR --content DIR --out DIR [--what ...]
 #                                             the watch page's phone checks (tests/browser/phone)
+#        scripts/browser-test.sh --make-snapshots [--quality N] SITE ENGINE-PACKAGE [SETUP...]
+#                                             make the snapshots skirmishes start from, into
+#                                             SITE/content/snapshots (tests/browser/src/make-snapshots.ts)
 #
 # BAR_WEB_HOST_CDP   host Chrome's DevTools address, required for host runs: http://<host IP>:9222
 #                    (an IP: Chrome rejects a Host header that is a name); --cdp <url> overrides it
@@ -94,6 +97,10 @@ main() {
     shift
     [[ " $* " == *" --host "* ]] || ensure_headless_chromium
     exec node "$HELPER/src/check-site.ts" "$@"
+  elif [[ ${1:-} == --make-snapshots ]]; then
+    shift
+    ensure_headless_chromium
+    exec node "$HELPER/src/make-snapshots.ts" "$@"
   elif [[ ${1:-} == --phone ]]; then
     shift
     [[ " $* " == *" --host "* ]] || ensure_headless_chromium

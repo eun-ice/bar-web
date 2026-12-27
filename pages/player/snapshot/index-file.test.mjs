@@ -1,14 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { describeGame, keyOf, sameGame } from "./description.mjs";
-import {
-  findSnapshot,
-  INDEX_FORMAT,
-  indexUrl,
-  packageOfManifest,
-  readIndex,
-  snapshotsOf,
-} from "./index-file.mjs";
+import { findSnapshot, INDEX_FORMAT, indexUrl, readIndex, snapshotsOf } from "./index-file.mjs";
 
 const GAME = {
   engine: { package: "abc", arch: "wasm32" },
@@ -61,12 +54,7 @@ test("an image's own description is compared whole", async () => {
   assert.equal(sameGame(await described(), await described({ args: ["x"] })), false);
 });
 
-test("the package is the folder of a stored engine's manifest", () => {
-  assert.equal(
-    packageOfManifest("https://site/engine/2026.09-i1-ab/manifest.json"),
-    "2026.09-i1-ab",
-  );
-  assert.equal(packageOfManifest("https://site/manifest.json"), null);
+test("a package's index is beside the content", () => {
   assert.equal(indexUrl("https://data/", "p"), "https://data/snapshots/p/index.json");
 });
 

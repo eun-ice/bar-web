@@ -2,7 +2,7 @@
 // download. Whatever goes wrong here means the normal load.
 
 import { describeGame, sameGame } from "./description.mjs";
-import { findSnapshot, indexUrl, packageOfManifest, readIndex } from "./index-file.mjs";
+import { findSnapshot, indexUrl, readIndex } from "./index-file.mjs";
 import { fetchSnapshot } from "./resume.mjs";
 
 // {url, description, arch} of the snapshot to start from, or null.
@@ -19,8 +19,10 @@ export async function snapshotFor(description, { contentBase, threads }, fetchFn
   };
 }
 
-export const describeRun = ({ manifestUrl, arch, ...inputs }) =>
-  describeGame({ engine: { package: packageOfManifest(manifestUrl), arch }, ...inputs });
+// enginePackage: the id in the engine's manifest. A development site's build has none, and so no
+// snapshots.
+export const describeRun = ({ enginePackage, arch, ...inputs }) =>
+  describeGame({ engine: { package: enginePackage ?? null, arch }, ...inputs });
 
 // The image names what it was made from too, so a wrong index starts no wrong game.
 export async function bringSnapshot({ url, description, arch }, onFailure, fetchFn = fetch) {

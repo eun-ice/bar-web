@@ -640,7 +640,7 @@ async function luaUIOf(request, settings, startUnit) {
 function describeSetup(request, manifest, engineArguments) {
   const files = engineFs.runFiles({ script: startScriptOf(bakedSetup(request.setup)) });
   return describeRun({
-    manifestUrl: request.manifest,
+    enginePackage: manifest.id,
     arch: manifest.arch,
     args: engineArguments,
     settings: engineFs.runSettings(request.defaultSettings, manifest.settings),

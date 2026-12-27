@@ -5,7 +5,7 @@ import { bringSnapshot, describeRun, snapshotFor } from "./find.mjs";
 import { imageParts } from "./image.mjs";
 
 const RUN = {
-  manifestUrl: "https://site/engine/e1/manifest.json",
+  enginePackage: "e1",
   arch: "wasm32",
   args: [],
   settings: {},
@@ -38,7 +38,7 @@ test("another game finds none", async () => {
 
 test("an engine that is not a stored package has no snapshots, and none are asked for", async () => {
   const asked = [];
-  const game = await described({ manifestUrl: "https://site/manifest.json" });
+  const game = await described({ enginePackage: undefined });
   assert.equal(await snapshotFor(game, HOST, await hostOf(game, asked)), null);
   assert.deepEqual(asked, []);
 });

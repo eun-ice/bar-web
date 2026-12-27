@@ -6,14 +6,9 @@
 import { keyOf } from "./description.mjs";
 
 export const INDEX_FORMAT = 1;
-const PACKAGE = /\/engine\/([a-z0-9][a-z0-9._-]*)\/manifest\.json$/;
-
-// The engine package that a manifest's address names, or null (a development site's build).
-export const packageOfManifest = (manifestUrl) =>
-  PACKAGE.exec(new URL(manifestUrl, "http://site/").pathname)?.[1] ?? null;
 
 export const indexUrl = (contentBase, enginePackage) =>
-  `${contentBase.replace(/\/$/, "")}/snapshots/${enginePackage}/index.json`;
+  `${contentBase.replace(/\/$/, "")}/snapshots/${encodeURIComponent(enginePackage)}/index.json`;
 
 // The snapshots of an index's JSON; none for one this page cannot read.
 export function snapshotsOf(index) {
