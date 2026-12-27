@@ -14,6 +14,8 @@
 //   setup          a skirmish setup: that game, no replay at all
 //   spectate       the relay's game socket; with play: true as a player; handover: {script, battle}
 //   defaultSettings  engine settings the manifest's own override key by key
+//   interfaceSettings  the settings that BAR's LuaUI keeps, under the default ones: a running
+//                  game may change them, so a snapshot fits whatever they are
 //   memoryCensus   true: count the workers this worker makes (memory/census.mjs)
 //   snapshots      false: load, even where the data host has a snapshot of the game (player/snapshot/)
 //   takeSnapshot   {settleMs}: load, answer {snapshot: Blob} once the game has run so long, go on
@@ -32,13 +34,13 @@ import { WASM32, WASM64 } from "../../ui/engine-support.mjs";
 import { configWatcher } from "../barui/config-watch.mjs";
 import { startScript } from "../data/demo.mjs";
 import { gunzip } from "../data/gzip.mjs";
-import { packagePath, parseSdp } from "../data/rapid.mjs";
+import { parseSdp } from "../data/rapid.mjs";
 import { censusOf, installCensus } from "../memory/census.mjs";
 import { HOST_PORT, startScriptOf } from "../skirmish/setup.mjs";
 import { bringSnapshot, describeRun, snapshotFor } from "../snapshot/find.mjs";
 import { lazyFile } from "../snapshot/lazy-file.mjs";
-import { resumeFrom, snapshotConfig } from "../snapshot/resume.mjs";
-import { gameLoaded, takeSnapshot } from "../snapshot/take.mjs";
+import { gameGoesOn, resumeFrom, snapshotConfig } from "../snapshot/resume.mjs";
+import { gameLoaded, planSnapshot, takeSnapshot } from "../snapshot/take.mjs";
 import {
   networkClientSettings,
   spectatedGame,
@@ -83,7 +85,6 @@ import {
   gameContent,
   mapEntry,
   replayContent,
-  resumedContent,
   startEntries,
 } from "./replay-content.mjs";
 import { engineMismatch, requestInfo } from "./replay-link.mjs";
@@ -101,6 +102,7 @@ const PACKAGE_FILE = /^packages\/([0-9a-f]{32})\.sdp$/;
 const LOG_FLUSH_MS = 250;
 const PROGRESS_MS = 1000;
 const CONFIG_MS = 1000;
+const LAZY_BYTES = 1e6; // an engine file above this is not brought for a resumed game
 
 const pendingLog = [];
 let onLogLine = () => {};
@@ -164,18 +166,28 @@ async function prepareFiles(dir, mounts) {
   return { download, mounts: files, openSeconds: (performance.now() - started) / 1000 };
 }
 
-// The engine's own files for a game that goes on from a snapshot: each is fetched when it is read,
-// by the blocking `helper.call`, which is set once there is a helper.
-function lazyMounts(mounts) {
+// The engine's own files for a game that goes on from a snapshot: it has read the large ones and
+// the textures, so each of these is fetched only when it is read again, by the blocking
+// `helper.call`, which is set once there is a helper.
+async function prepareResumed(dir, mounts) {
   const helper = { call: null };
-  const entries = cacheEntries(mounts);
-  const files = entries.map((entry) => lazyFile(entry.size, () => helper.call(entry)));
-  return {
-    download: { plannedFiles: 0, files: entries.length },
-    mounts: byMount(entries, files),
-    openSeconds: 0,
-    helper,
-  };
+  const isLazy = (file) => file.size > LAZY_BYTES || isTexture(file.path);
+  const only = (wanted) =>
+    Object.fromEntries(Object.entries(mounts).map(([mount, all]) => [mount, all.filter(wanted)]));
+  const files = await prepareFiles(
+    dir,
+    only((file) => !isLazy(file)),
+  );
+  const entries = cacheEntries(only(isLazy));
+  const lazy = byMount(
+    entries,
+    entries.map((entry) => lazyFile(entry.size, () => helper.call(entry))),
+  );
+  const all = Object.keys(mounts).map((mount) => [
+    mount,
+    [...(files.mounts[mount] ?? []), ...(lazy[mount] ?? [])],
+  ]);
+  return { ...files, mounts: Object.fromEntries(all), helper };
 }
 
 // With a game package in the /content mount, the engine gets its archive cache.
@@ -194,7 +206,7 @@ async function manifestInputs(manifest) {
   const byName = new Map(content.map((f) => [f.name, f.data]));
   const sdpFiles = parseSdp(await gunzip(sdp.data));
   const cache = await gameCache(md5, sdpFiles, (path) => byName.get(path));
-  return { ...inputs, sdpFiles, cache, archives: [packageArchive(md5)] };
+  return { ...inputs, sdpFiles, cache };
 }
 
 async function openSource(spec, cacheDir) {
@@ -225,23 +237,21 @@ async function linkInputs(manifest, request) {
   return { info, ...inputs };
 }
 
-const resumedInputs = (manifest, { source, setup }) =>
-  sourceInputs(manifest, source, setup, (from, options) => resumedContent(from, setup, options), {
-    prepare: (dir, mounts) => lazyMounts(mounts),
-  });
-
-function setupInputs(manifest, request, setup = request.setup) {
-  return sourceInputs(manifest, request.source, setup, (source, options) =>
-    gameContent(source, setup, options),
-  );
+function setupInputs(manifest, request, { setup = request.setup, ...options } = {}) {
+  const load = (source, contentOptions) => gameContent(source, setup, contentOptions);
+  return sourceInputs(manifest, request.source, setup, load, options);
 }
+
+// LuaUI is loaded anew, so the game's files are brought as for a load. The engine has read its own.
+const resumedInputs = (manifest, request) =>
+  setupInputs(manifest, request, { prepare: prepareResumed });
 
 // Game version and map come from the online page's handover.
 function spectateInputs(manifest, request) {
   phase("resolve");
   const game = spectatedGame(request.handover?.battle);
   log(`[spectate] ${game.game} on ${game.map.name}`);
-  return setupInputs(manifest, request, game);
+  return setupInputs(manifest, request, { setup: game });
 }
 
 // What the start `wanted` ({game, map, replay?}) still has to download, in bytes.
@@ -257,7 +267,7 @@ async function startBytes(sourceSpec, content, wanted) {
   return missingBytes(content, entries, fetchFn);
 }
 
-// load: replay-content.mjs replayContent, gameContent or resumedContent. prepare: the engine's own files.
+// load: replay-content.mjs replayContent or gameContent. prepare: the engine's own files.
 async function sourceInputs(manifest, sourceSpec, wanted, load, { prepare = prepareFiles } = {}) {
   const dir = await openCache(CACHE_NAME);
   const content = await openContent(dir);
@@ -306,7 +316,6 @@ async function broughtInputs(manifest, sourceSpec, { dir, content: contentDir },
     demoFile: content.demoFile,
     sdpFiles: content.sdpFiles,
     cache: content.cache,
-    archives: content.cache ? [packageArchive(content.game.package)] : [],
     fallback,
     gameFiles: fallback && gameFiles(),
     // after the program, and the files that the engine waits for
@@ -369,9 +378,6 @@ function sleepControl(module) {
   return Number(module._bar_sleep_control?.() ?? 0);
 }
 
-// (archive-cache.mjs)
-const packageArchive = (packageMd5) => `${CONTENT_MOUNT}/${packagePath(packageMd5)}`;
-
 async function skirmishStart(mounts, demoFile) {
   const demo = demoBlob(mounts, demoFile);
   if (!demo) throw new Error(`the replay ${demoFile} is not among the files`);
@@ -422,6 +428,7 @@ function startEngine(createEngine, setup) {
     print: logEngine,
     printErr: logEngine,
     preRun: [(m) => setup.prepare(m)],
+    ...(setup.initialized ? { onRuntimeInitialized: () => setup.initialized(config) } : {}),
     onExit: (code) => resolveExit({ code }),
     onAbort: (reason) => resolveExit({ abort: String(reason) }),
   };
@@ -523,6 +530,19 @@ function failFetch(error, entry) {
   });
 }
 
+// A lazily fetched file's failure is a failed read to the engine.
+const EIO = 29;
+const failingAsRead =
+  ({ FS }, call) =>
+  (entry) => {
+    try {
+      return call(entry);
+    } catch (error) {
+      failFetch(error, entry);
+      throw new FS.ErrnoError(EIO);
+    }
+  };
+
 async function manifestOf(manifestUrl, arch, request) {
   const resolved = resolvedManifest(await fetchJson(manifestUrl), manifestUrl, {
     here: location.href,
@@ -614,17 +634,15 @@ async function luaUIOf(request, settings) {
   return { entry: luaUI?.entry, texts: { luaUIHandler: luaUI?.handler, luaUIFiles: files } };
 }
 
-const LUAUI_ENTRY_FILE = "luaui.lua"; // in the game's package
-
-// (snapshot/description.mjs)
-function describeSetup(request, arch, { settings, engineArguments, luaUI, runFiles }) {
-  const entry = luaUI.entry ? [{ path: LUAUI_ENTRY_FILE, text: luaUI.entry }] : [];
+// (snapshot/description.mjs) Without LuaUI and its settings: it is loaded where the game goes on.
+function describeSetup(request, manifest, { engineArguments, runFiles }) {
+  const files = runFiles({ script: startScriptOf(request.setup) });
   return describeRun({
     manifestUrl: request.manifest,
-    arch,
+    arch: manifest.arch,
     args: engineArguments,
-    settings,
-    files: [...entry, ...runFiles({ script: startScriptOf(request.setup) })],
+    settings: engineFs.runSettings(request.defaultSettings, manifest.settings),
+    files: files.filter((file) => !engineFs.isLuaUIFile(file)),
   });
 }
 
@@ -652,7 +670,7 @@ async function gameInputs(manifest, request, description, settings) {
 }
 
 async function run(request) {
-  const { manifest: manifestUrl, defaultSettings } = request;
+  const { manifest: manifestUrl, defaultSettings, interfaceSettings } = request;
   const timings = { started: performance.now() };
   const arch = request.arch ?? WASM64;
   const splat = await requireSplatFix(arch);
@@ -660,7 +678,7 @@ async function run(request) {
   log(`[engine] ${arch} build`);
   const live = request.skirmish || request.setup || request.spectate;
   const settings = {
-    ...engineFs.runSettings(defaultSettings, manifest.settings),
+    ...engineFs.runSettings({ ...interfaceSettings, ...defaultSettings }, manifest.settings),
     ...(request.spectate ? networkClientSettings() : {}),
     ...workerSettings({
       requested: request.workers,
@@ -675,7 +693,7 @@ async function run(request) {
   const texts = { ...luaUI.texts, widget: await fetchText(manifest.widget), speed: manifest.speed };
   const runFiles = (rest) => engineFs.runFiles({ ...texts, stopFrame: request.frames, ...rest });
   const description = request.setup
-    ? await describeSetup(request, arch, { settings, engineArguments, luaUI, runFiles })
+    ? await describeSetup(request, manifest, { engineArguments, runFiles })
     : null;
   const { inputs, snapshot } = await gameInputs(manifest, request, description, settings);
   if (inputs.refusal) return { replayInfo: inputs.info, refused: true, error: inputs.refusal };
@@ -724,10 +742,10 @@ async function run(request) {
         },
         inputs.gameFiles,
         request.source,
-        [...inputs.fallback.values()].filter((e) => isFetched(e.name)),
+        // checked while the engine loads: LuaUI's few reads would wait for it
+        snapshot ? [] : [...inputs.fallback.values()].filter((e) => isFetched(e.name)),
       )
     : null;
-  if (files.helper) files.helper.call = helper.call;
   mark("helper");
   const blockCache = manifest.blockCache ? createBlockCache(manifest.blockCache) : null;
   const engine = startEngine(createEngine, {
@@ -736,18 +754,22 @@ async function run(request) {
     memory: snapshot ? snapshotConfig(snapshot) : engineMemory({ arch, phone: request.phone }),
     arguments: engineArguments,
     websocket: request.spectate,
+    initialized: request.takeSnapshot ? planSnapshot : undefined,
     prepare: (m) => {
       for (const [mount, blobs] of Object.entries(files.mounts))
         engineFs.mountReadOnly(m, mount, blobs);
-      if (snapshot) resumeFrom(snapshot, m, poolThreads(settings));
-      else
+      const written = { files: runFiles({ demoFile: inputs.demoFile, script }), settings };
+      if (files.helper) files.helper.call = failingAsRead(m, waitingNoted(helper.call));
+      if (snapshot) {
+        resumeFrom(snapshot, m, poolThreads(settings));
+        engineFs.writeTexts(m, written);
+      } else
         engineFs.writeRunFiles(m, {
+          ...written,
           links: manifest.links,
-          files: runFiles({ demoFile: inputs.demoFile, script }),
-          settings,
           archiveCache: inputs.cache,
         });
-      if (inputs.cache) engineFs.stampArchives(m, ARCHIVE_MTIME, inputs.archives);
+      engineFs.stampArchives(m, ARCHIVE_MTIME, engineFs.archivesIn(files.mounts));
       if (helper)
         fallback = installFallback(m, {
           entries: inputs.fallback,
@@ -767,6 +789,7 @@ async function run(request) {
     },
   });
   const module = await engine.ready;
+  if (snapshot) await gameGoesOn(module);
   if (request.spectate) watchGameSocket(module);
   const hosting = request.hostRoom ? hostFriends(module, request.hostRoom) : null;
   const gameFiles = helper?.pagePort ?? null;

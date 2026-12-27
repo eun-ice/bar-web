@@ -1,5 +1,5 @@
-// The engine's file system in a snapshot: Emscripten keeps the write directory and the open files
-// in JavaScript, outside of the engine's memory. The read-only mounts are not in it: the page
+// The engine's file system in a snapshot: Emscripten keeps the write directory, the open files and
+// the working directory in JavaScript, outside of the engine's memory. The read-only mounts are not in it: the page
 // mounts them as for any start.
 
 const DEVICES = new Set(["/dev", "/proc"]); // every start makes them
@@ -31,21 +31,22 @@ function streamState(FS, stream) {
   return { fd, flags, position, path: FS.getPath(stream.node) };
 }
 
-// {directories, links, files, streams} of a running module's file system.
+// {cwd, directories, links, files, streams} of a running module's file system.
 export function filesOf(FS) {
   const state = { directories: [], links: [], files: [] };
   collect(FS, "/", state);
   const streams = FS.streams
     .filter((stream) => stream && stream.fd >= STANDARD_STREAMS)
     .map((stream) => streamState(FS, stream));
-  return { ...state, streams };
+  return { cwd: FS.cwd(), ...state, streams };
 }
 
 // In a new module, before it runs. The mounts may be in place already.
-export function putFiles(FS, { directories, links, files }) {
+export function putFiles(FS, { cwd, directories, links, files }) {
   for (const path of directories) FS.mkdirTree(path);
   for (const { path, target } of links) FS.symlink(target, path);
   for (const { path, bytes } of files) FS.writeFile(path, bytes);
+  FS.chdir(cwd);
 }
 
 function openAs(FS, { fd, flags, position, path }) {

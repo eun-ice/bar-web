@@ -57,3 +57,8 @@ test("the player places the start, unless a check or autoready=1 starts the game
   assert.equal(options("ordercheck=1").autoReady, true);
   assert.equal(options("placecheck=1&datacheck=1&autoready=1").autoReady, false);
 });
+
+test("snapshots are used unless the address says not to", () => {
+  assert.equal(skirmishOptions(new URLSearchParams()).snapshots, true);
+  assert.equal(skirmishOptions(new URLSearchParams("snapshots=0")).snapshots, false);
+});

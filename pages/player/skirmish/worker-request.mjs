@@ -32,7 +32,6 @@ export function workerRequest(
   { setup, net, source, origins, arch, hostRoom },
   start,
 ) {
-  const settings = { ...start.config, ...viewerSettings({ luaUI: LUA_UI }) };
   return {
     manifest: manifestUrl,
     arch,
@@ -41,7 +40,8 @@ export function workerRequest(
     origins,
     ...(net ? net.request : { setup }),
     ...(hostRoom ? { hostRoom } : {}),
-    defaultSettings: settings,
+    defaultSettings: viewerSettings({ luaUI: LUA_UI }),
+    interfaceSettings: start.config,
     luaUI: LUA_UI,
     uiOptions: {
       profile: options.uiProfile,
@@ -57,6 +57,7 @@ export function workerRequest(
     placeStart: !options.autoReady,
     workers: options.workers,
     background: options.background,
+    snapshots: options.snapshots,
     memoryCensus: options.memory,
   };
 }

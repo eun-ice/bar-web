@@ -3,7 +3,9 @@
 import { WASM64 } from "../../ui/engine-support.mjs";
 import { openStreams, putFiles } from "./files.mjs";
 import { readImage } from "./image.mjs";
+import { until } from "./until.mjs";
 
+const UI_TIMEOUT_MS = 60_000;
 const PAGE_BYTES = 65536;
 const MAXIMUM_BYTES = { wasm32: 4 * 2 ** 30, wasm64: 16 * 2 ** 30 };
 
@@ -43,3 +45,7 @@ export function resumeFrom({ state }, module, threads) {
   putFiles(module.FS, state);
   module.resumeSnapshot(threads, () => openStreams(module.FS, state.streams));
 }
+
+// The game's LuaUI is loaded before the game runs on.
+export const gameGoesOn = (module) =>
+  until(() => module._recoil_snapshot_running() !== 0, "the game's LuaUI", UI_TIMEOUT_MS);

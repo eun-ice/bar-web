@@ -8,6 +8,7 @@
 //   uipanels=A,B    admit only these panels by file name, `none` for the bridge alone
 //   background=M    background model fetch order: needed (default) or plan
 //   workers=N       the engine's threads
+//   snapshots=0     load the game even where there is a snapshot of it (snapshot/)
 //   renderer=R      webgpu, webgl2 or auto
 //   speed=N         game speed once it runs, so an idle player's loss comes in seconds
 //   ordercheck=1    select the commander and right-click near it (viewer/skirmish-check.mjs)
@@ -44,6 +45,7 @@ export function skirmishOptions(params, storage) {
   const options = {
     workers: workersFromParams(params, storage),
     background: params.get("background") ?? undefined,
+    snapshots: params.get("snapshots") !== "0",
     rendererChoice,
     renderer: rendererSetting(rendererChoice),
     speed: wholeOr(params, "speed", 0),

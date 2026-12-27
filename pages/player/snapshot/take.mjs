@@ -3,18 +3,13 @@
 
 import { filesOf } from "./files.mjs";
 import { imageParts } from "./image.mjs";
+import { until } from "./until.mjs";
 
-const POLL_MS = 5;
 const REST_TIMEOUT_MS = 30_000;
 const LOAD_TIMEOUT_MS = 600_000;
 
-async function until(condition, what, timeoutMs) {
-  const end = performance.now() + timeoutMs;
-  while (!condition()) {
-    if (performance.now() > end) throw new Error(`${what} took too long`);
-    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-  }
-}
+// Before the engine's main(): the load leaves out what differs from player to player.
+export const planSnapshot = (module) => module._recoil_snapshot_plan();
 
 // The workers of ended threads go only once this thread has heard of each.
 async function rested(module) {

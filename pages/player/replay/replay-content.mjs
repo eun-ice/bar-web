@@ -229,34 +229,6 @@ async function sizeOf(source, plan, map) {
   return { bytes: missing?.bytes, map: asked ?? map };
 }
 
-// What a game that goes on from a snapshot (snapshot/) needs: the engine has read its files, so
-// only the package's list, for a file opened later, and the map, for what the page draws.
-export async function resumedContent(source, setup, { onPlan } = {}) {
-  const plan = await gamePlan(source, setup, true);
-  const { game, packageEntries, background, later = [] } = plan;
-  const { bytes, map } = await sizeOf(source, { ...plan, ahead: [], bundles: [] }, mapEntry(setup));
-  const backgroundBytes = background.reduce((sum, e) => sum + expectedBytes(e), 0);
-  onPlan?.(
-    loadPlan({ lazy: true, files: 0, poolFiles: packageEntries.length, bytes, backgroundBytes }),
-  );
-  const [file] = await source.files([map]);
-  return {
-    blobs: [...game.read, [map, file]].map(blob),
-    game: {
-      package: game.md5,
-      files: game.sdpFiles.length,
-      poolFiles: 0,
-      packagePoolFiles: packageEntries.length,
-    },
-    sdpFiles: game.sdpFiles,
-    packageEntries,
-    mapFile: mapArchive(setup.map.fileName),
-    background,
-    later,
-    copies: copyEntries(game.sdpFiles, plan.smaller),
-  };
-}
-
 // What a game and map need from the source without a replay. `options.lazy` loads only the
 // files the rule and the source's cache give (the engine opens the others through the
 // fallback); `options.onPlan(plan)` hears the plan first (loadPlan).

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  archivesIn,
   countReads,
   engineArguments,
   lastFrameOf,
@@ -168,4 +169,16 @@ test("reads are counted, and told about every 50 MB", () => {
   for (let i = 0; i < 6; i++) module.WORKERFS.stream_ops.read({ node: "a file" });
   assert.deepEqual(told, [60e6, 120e6]);
   assert.equal(counts().bytes, 120e6);
+});
+
+test("the archives of the mounts are the maps, packages and the engine's own", () => {
+  const mounts = {
+    "/content": [{ name: "maps/a.sd7" }, { name: "packages/b.sdp" }, { name: "pool/01/2.gz" }],
+    "/engine": [{ name: "base/c.sdz" }],
+  };
+  assert.deepEqual(archivesIn(mounts), [
+    "/content/maps/a.sd7",
+    "/content/packages/b.sdp",
+    "/engine/base/c.sdz",
+  ]);
 });

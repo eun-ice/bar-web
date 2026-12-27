@@ -4,8 +4,9 @@
 // function describes a snapshot when it is taken and a game when it starts, and only equal
 // descriptions match.
 //
-// Not in it is what can be set after the restore: the number of pool threads (at most the
-// snapshot's, which the index and the image name beside the description).
+// Not in it is what is set after the restore: LuaUI with its files and settings, which is loaded
+// where the game goes on, and the number of pool threads (at most the snapshot's, which the index
+// and the image name beside the description).
 
 import { WORKER_KEY } from "../replay/workers.mjs";
 import { IMAGE_VERSION } from "./image.mjs";
@@ -32,9 +33,10 @@ const filePrints = async (files) =>
     await Promise.all(files.map(async ({ path, text }) => [path, await sha256(text)])),
   );
 
-// engine: {package, arch}. args: the engine's command line. settings: its springsettings.cfg.
-// files: every other text it finds before main(), [{path, text}], the start script among them,
-// which names the game's version, the map, the sides, the AIs and the options.
+// engine: {package, arch}. args: the engine's command line. settings: its springsettings.cfg
+// without the settings of LuaUI. files: the texts it finds before main() that are not LuaUI's,
+// [{path, text}]: the start script, which names the game's version, the map, the sides, the AIs
+// and the options.
 export async function describeGame({ engine, args, settings, files }) {
   const { [WORKER_KEY]: _threads, ...baked } = settings;
   return {

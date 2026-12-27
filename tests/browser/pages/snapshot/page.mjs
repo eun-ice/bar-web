@@ -115,6 +115,7 @@ export async function run(params) {
         for (const line of data.log) console.info(line);
       }
       if (data.note) console.info(`[note] ${data.note}`);
+      if (data.waitingFor) console.info(`[waiting] ${data.waitingFor}`);
       if (data.phase) step(data.phase);
       if (data.mark) step(data.mark);
       if (data.engine) start(data.engine).catch((error) => resolve({ error: String(error) }));

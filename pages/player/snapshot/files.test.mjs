@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { openStreams } from "./files.mjs";
+import { openStreams, putFiles } from "./files.mjs";
 
 // The parts of Emscripten's FS that openStreams uses; the first three numbers are taken.
 function standInFS() {
@@ -42,4 +42,26 @@ test("an open file is not emptied by opening it again", () => {
   const [write, create, exclusive, truncate] = [0o1, 0o100, 0o200, 0o1000];
   openStreams(FS, [state(3, "/log", { flags: write | create | exclusive | truncate })]);
   assert.deepEqual(FS.opened, [{ path: "/log", flags: write | create }]);
+});
+
+test("folders come before what is in them, and the working directory last", () => {
+  const calls = [];
+  const FS = Object.fromEntries(
+    ["mkdirTree", "symlink", "writeFile", "chdir"].map((name) => [
+      name,
+      (...args) => calls.push([name, ...args]),
+    ]),
+  );
+  putFiles(FS, {
+    cwd: "/write",
+    directories: ["/write"],
+    links: [{ path: "/write/maps", target: "/content/maps" }],
+    files: [{ path: "/write/a", bytes: "A" }],
+  });
+  assert.deepEqual(calls, [
+    ["mkdirTree", "/write"],
+    ["symlink", "/content/maps", "/write/maps"],
+    ["writeFile", "/write/a", "A"],
+    ["chdir", "/write"],
+  ]);
 });

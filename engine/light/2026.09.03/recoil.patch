@@ -14,7 +14,7 @@ index ab6af2ede088c29c1b86e5a3013380eff7bfd8d3..12503a2ba1c086484cd88845f76a050b
  		"${CMAKE_CURRENT_SOURCE_DIR}/Players/PlayerBase.cpp"
  		"${CMAKE_CURRENT_SOURCE_DIR}/Players/PlayerHandler.cpp"
 diff --git a/rts/Game/Game.cpp b/rts/Game/Game.cpp
-index f24e1aac578b3cc6c59b8fd7406066257f61e50e..f0d34ed56cedc830f31dd354f300bbfe7d47ef65 100644
+index f24e1aac578b3cc6c59b8fd7406066257f61e50e..b94bc474cc3ec08132984f1444c616186a1b8e48 100644
 --- a/rts/Game/Game.cpp
 +++ b/rts/Game/Game.cpp
 @@ -2,6 +2,8 @@
@@ -34,7 +34,17 @@ index f24e1aac578b3cc6c59b8fd7406066257f61e50e..f0d34ed56cedc830f31dd354f300bbfe
  #include "SelectedUnitsHandler.h"
  #include "WaitCommandsAI.h"
  #include "WordCompletion.h"
-@@ -369,10 +372,10 @@ void CGame::Load(const std::string& mapFileName)
+@@ -133,6 +136,9 @@
+ #include "System/Sync/DumpState.h"
+ #include "System/TimeProfiler.h"
+ #include "System/LoadLock.h"
++#ifdef __EMSCRIPTEN__
++#include "System/Platform/Wasm/Snapshot.h"
++#endif
+ 
+ #include "System/Misc/TracyDefs.h"
+ 
+@@ -369,10 +375,10 @@ void CGame::Load(const std::string& mapFileName)
  	auto& globalQuit = gu->globalQuit;
  	bool  forcedQuit = false;
  
@@ -47,7 +57,7 @@ index f24e1aac578b3cc6c59b8fd7406066257f61e50e..f0d34ed56cedc830f31dd354f300bbfe
  
  	try {
  		LOG("[Game::%s][1] globalQuit=%d threaded=%d", __func__, globalQuit.load(), !Threading::IsMainThread());
-@@ -412,7 +415,11 @@ void CGame::Load(const std::string& mapFileName)
+@@ -412,7 +418,11 @@ void CGame::Load(const std::string& mapFileName)
  		try {
  			LOG("[Game::%s][3] globalQuit=%d forcedQuit=%d", __func__, globalQuit.load(), forcedQuit);
  
@@ -59,7 +69,7 @@ index f24e1aac578b3cc6c59b8fd7406066257f61e50e..f0d34ed56cedc830f31dd354f300bbfe
  			Watchdog::ClearTimer(WDT_LOAD);
  			PostLoadRendering();
  			Watchdog::ClearTimer(WDT_LOAD);
-@@ -524,6 +531,8 @@ void CGame::Load(const std::string& mapFileName)
+@@ -524,6 +534,8 @@ void CGame::Load(const std::string& mapFileName)
  
  	Watchdog::DeregisterThread(WDT_LOAD);
  	AddTimedJobs();
@@ -68,6 +78,18 @@ index f24e1aac578b3cc6c59b8fd7406066257f61e50e..f0d34ed56cedc830f31dd354f300bbfe
  
  	if (forcedQuit)
  		spring::exitCode = spring::EXIT_CODE_NOLOAD;
+@@ -882,6 +894,11 @@ void CGame::LoadLua(bool dryRun, bool onlyUnsynced)
+ 
+ 	LEAVE_SYNCED_CODE();
+ 
++	#ifdef __EMSCRIPTEN__
++	if (Snapshot::LeavesOutUI())
++		return;
++	#endif
++
+ 	if (!dryRun) {
+ 		loadscreen->SetLoadMessage("Loading LuaUI");
+ 		auto lock = CLoadLock::GetUniqueLock();
 diff --git a/rts/Game/LoadScreen.cpp b/rts/Game/LoadScreen.cpp
 index eb9ec9e1943d45f7c4bac6eb237822603d8f965c..4133e86bc1feb9740205a3dfd35685b0bb324815 100644
 --- a/rts/Game/LoadScreen.cpp
@@ -323,7 +345,7 @@ index 633ceb0f31a70d840445fdca1f0996dddd04564d..bfe7f100fa17e6b4d4e4f4f088dfb5cb
  	constexpr int TILE_MIP_OFFSET[] = {0, 512, 512+128, 512+128+32};
  	constexpr int BLOCK_SIZE = 32;
 diff --git a/rts/Net/GameServer.cpp b/rts/Net/GameServer.cpp
-index 56ebe8b8403c72800ffbdcc2f773aba7fb7d2a6c..bb76adcb31d21eacce0b579392dd3fd5cdcb51d0 100644
+index 56ebe8b8403c72800ffbdcc2f773aba7fb7d2a6c..f70a7a6433593aaf860dd896ac6498cc24544d30 100644
 --- a/rts/Net/GameServer.cpp
 +++ b/rts/Net/GameServer.cpp
 @@ -2777,6 +2777,8 @@ void CGameServer::UpdateLoop()
@@ -335,7 +357,7 @@ index 56ebe8b8403c72800ffbdcc2f773aba7fb7d2a6c..bb76adcb31d21eacce0b579392dd3fd5
  
  			if (udpListener != nullptr)
  				udpListener->Update(loopSleepTime);
-@@ -2814,6 +2816,20 @@ void CGameServer::UpdateLoop()
+@@ -2814,6 +2816,32 @@ void CGameServer::UpdateLoop()
  }
  
  
@@ -353,25 +375,39 @@ index 56ebe8b8403c72800ffbdcc2f773aba7fb7d2a6c..bb76adcb31d21eacce0b579392dd3fd5
 +}
 +
 +
++void CGameServer::RenewGameID()
++{
++	if (gameHasStarted || demoReader)
++		return;
++
++	// the seed always after the id: the game seeds its random numbers from the id
++	GenerateAndSendGameID();
++	rng.Seed(gameID.intArray[0] ^ gameID.intArray[1] ^ gameID.intArray[2] ^ gameID.intArray[3]);
++	Broadcast(CBaseNetProtocol::Get().SendRandSeed((myGameSetup->fixedRNGSeed != 0)? myGameSetup->fixedRNGSeed: rng()));
++}
++
++
  void CGameServer::KickPlayer(int playerNum)
  {
  	// only kick connected players
 diff --git a/rts/Net/GameServer.h b/rts/Net/GameServer.h
-index 234908dce399b86a4c7084453e78968087ea8bcd..7e0f3f07015776751574e1208327823e918f467b 100644
+index 234908dce399b86a4c7084453e78968087ea8bcd..30696951ded1383852b997b2e08262bfc7b823dc 100644
 --- a/rts/Net/GameServer.h
 +++ b/rts/Net/GameServer.h
-@@ -89,6 +89,10 @@ public:
+@@ -89,6 +89,12 @@ public:
  
  	void CreateNewFrame(bool fromServerThread, bool fixedFrameTime);
  
 +	/// Ends the server's thread between two updates, and starts it again
 +	void PauseThread();
 +	void ResumeThread();
++	/// a game that goes on from a snapshot is a game of its own
++	void RenewGameID();
 +
  	void SetGamePausable(const bool arg);
  	void SetReloading(const bool arg) { reloadingServer = arg; }
  
-@@ -300,6 +304,7 @@ private:
+@@ -300,6 +306,7 @@ private:
  	std::atomic<bool> generatedGameID{false};
  	std::atomic<bool> reloadingServer{false};
  	std::atomic<bool> quitServer{false};
@@ -1109,10 +1145,10 @@ index 7cc5be1abd0837094a974195f13a04e6852a421f..bb2341765db3f075a98b442bd06e02fe
  	static spring_time fromMilliSecs(int64_t ms) { return spring_time_native(spring_clock::FromMilliSecs(ms)); }
 diff --git a/rts/System/Platform/Wasm/Snapshot.cpp b/rts/System/Platform/Wasm/Snapshot.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6c4ce46b3f5ca348d0684bfdefd687e7de8a12b6
+index 0000000000000000000000000000000000000000..52e6abe22075ae8ef3a670829ff333b22d3610b0
 --- /dev/null
 +++ b/rts/System/Platform/Wasm/Snapshot.cpp
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,181 @@
 +/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
 +
 +// Linear memory holds everything of the engine but its threads: each has a stack pointer and call
@@ -1124,6 +1160,9 @@ index 0000000000000000000000000000000000000000..6c4ce46b3f5ca348d0684bfdefd687e7
 +// The page asks with recoil_snapshot_request() on the runtime's thread, waits for the state
 +// Resting and for the ended threads' workers to be gone, copies the memory, and may let the engine
 +// go on with recoil_snapshot_continue().
++//
++// What differs from player to player is not in a snapshot: LuaUI with its files and settings, the
++// game's id and the random seed. They come when the game goes on (GoOn).
 +
 +#include "Snapshot.h"
 +
@@ -1135,9 +1174,14 @@ index 0000000000000000000000000000000000000000..6c4ce46b3f5ca348d0684bfdefd687e7
 +#include <cmath>
 +#include <cstdint>
 +#include <cstdlib>
++#include <map>
++#include <string>
 +
++#include "Lua/LuaUI.h"
 +#include "Net/GameServer.h"
 +#include "SnapshotThreads.h"
++#include "System/Config/ConfigHandler.h"
++#include "System/Config/ConfigSource.h"
 +#include "System/Misc/SpringTime.h"
 +#include "System/Platform/Watchdog.h"
 +#include "System/SpringApp.h"
@@ -1145,14 +1189,18 @@ index 0000000000000000000000000000000000000000..6c4ce46b3f5ca348d0684bfdefd687e7
 +
 +namespace {
 +
-+enum State : std::uint32_t { Running = 0, Requested = 1, Resting = 2 };
++enum State : std::uint32_t { Running = 0, Requested = 1, Resting = 2, GoingOn = 3 };
 +
 +std::atomic<std::uint32_t> state{Running};
 +bool restored = false;
++bool leavesOutUI = false;
 +
 +SpringApp* springApp = nullptr;
 +spring_time restingSince;
 +int poolThreads = 0; // the main thread included, as the pool counts
++
++using SettingsMap = std::map<std::string, std::string>;
++SettingsMap restingSettings;
 +
 +void EndThreads()
 +{
@@ -1173,8 +1221,11 @@ index 0000000000000000000000000000000000000000..6c4ce46b3f5ca348d0684bfdefd687e7
 +		gameServer->ResumeThread();
 +}
 +
++SettingsMap SettingsFile() { return FileConfigSource(configHandler->GetConfigFile()).GetData(); }
++
 +void Rest()
 +{
++	restingSettings = SettingsFile();
 +	restingSince = spring_time::gettime();
 +	state = Resting;
 +	emscripten_futex_wake(&state, 1);
@@ -1183,11 +1234,40 @@ index 0000000000000000000000000000000000000000..6c4ce46b3f5ca348d0684bfdefd687e7
 +		emscripten_futex_wait(&state, Resting, INFINITY);
 +}
 +
++// The page may have written another settings file since the engine read it.
++void ReadSettingsAgain()
++{
++	const SettingsMap settings = SettingsFile();
++
++	for (const auto& [key, value]: restingSettings) {
++		if (settings.find(key) == settings.end())
++			configHandler->Delete(key);
++	}
++	for (const auto& [key, value]: settings)
++		configHandler->SetString(key, value);
++}
++
++void LoadUI()
++{
++	if (!leavesOutUI)
++		return;
++
++	leavesOutUI = false;
++	ReadSettingsAgain();
++	CLuaUI::LoadFreeHandler();
++}
++
 +// The time spent in the snapshot, or resting, does not count: no timer sees it.
 +void GoOn()
 +{
 +	spring_time::skiptime(spring_time::gettime() - restingSince);
++
++	if (gameServer != nullptr)
++		gameServer->RenewGameID();
++
 +	StartThreads();
++	LoadUI();
++	state = Running;
 +}
 +
 +void* RunRestored(void*)
@@ -1214,10 +1294,14 @@ index 0000000000000000000000000000000000000000..6c4ce46b3f5ca348d0684bfdefd687e7
 +}
 +
 +bool Restored() { return restored; }
++bool LeavesOutUI() { return leavesOutUI; }
 +
 +}
 +
 +extern "C" {
++
++// Before main(): this load is for a snapshot.
++EMSCRIPTEN_KEEPALIVE void recoil_snapshot_plan() { leavesOutUI = true; }
 +
 +EMSCRIPTEN_KEEPALIVE void recoil_snapshot_request()
 +{
@@ -1227,9 +1311,12 @@ index 0000000000000000000000000000000000000000..6c4ce46b3f5ca348d0684bfdefd687e7
 +
 +EMSCRIPTEN_KEEPALIVE int recoil_snapshot_resting() { return (state == Resting); }
 +
++// The game runs, with its LuaUI.
++EMSCRIPTEN_KEEPALIVE int recoil_snapshot_running() { return (state == Running); }
++
 +EMSCRIPTEN_KEEPALIVE void recoil_snapshot_continue()
 +{
-+	state = Running;
++	state = GoingOn;
 +	emscripten_futex_wake(&state, 1);
 +}
 +
@@ -1238,17 +1325,17 @@ index 0000000000000000000000000000000000000000..6c4ce46b3f5ca348d0684bfdefd687e7
 +{
 +	restored = true;
 +	poolThreads = std::min(poolThreads, std::max(threads, 1));
-+	state = Running;
++	state = GoingOn;
 +	return reinterpret_cast<void*>(&RunRestored);
 +}
 +
 +}
 diff --git a/rts/System/Platform/Wasm/Snapshot.h b/rts/System/Platform/Wasm/Snapshot.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..94a99ed9e647f79d5c4a797a45b0a4e497d24557
+index 0000000000000000000000000000000000000000..3adaf70c9ad8d5d6843ce1c49441716bd864c006
 --- /dev/null
 +++ b/rts/System/Platform/Wasm/Snapshot.h
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,20 @@
 +/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
 +
 +// A copy of the engine's memory, taken by the page while the engine rests at the top of its main
@@ -1264,6 +1351,10 @@ index 0000000000000000000000000000000000000000..94a99ed9e647f79d5c4a797a45b0a4e4
 +
 +	// In a page that started from a snapshot: everything is initialised already.
 +	bool Restored();
++
++	// A load for a snapshot leaves LuaUI out: it is loaded where the game goes on, with that
++	// page's settings and files.
++	bool LeavesOutUI();
 +}
 diff --git a/rts/System/Platform/Wasm/Snapshot.js b/rts/System/Platform/Wasm/Snapshot.js
 new file mode 100644
