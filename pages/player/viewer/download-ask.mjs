@@ -63,14 +63,16 @@ async function lackOf(manifestUrl, content) {
 export async function askDownload(
   manifestUrl,
   what = "replay",
-  { content, env = globalThis } = {},
+  { content, light = false, env = globalThis } = {},
 ) {
   if (!engineDevice(env).coarse || accepted()) return;
   const lack = await lackOf(manifestUrl, content).catch(() => FIRST_VISIT);
   if (bytesToDownload(lack) < SKIP_BELOW_BYTES) return;
   const home = homeAddress(await readSite(env.location.href), env.location.href);
   await new Promise((proceed) => {
-    showProblem(env.document.body, noticeCard(lack, { proceed, home, what }), { over: true });
+    showProblem(env.document.body, noticeCard(lack, { proceed, home, what, light }), {
+      over: true,
+    });
   });
   clearProblem(env.document.body);
   remember();

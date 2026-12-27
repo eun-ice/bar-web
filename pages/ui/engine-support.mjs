@@ -24,7 +24,8 @@ const MEMORY64_MODULE = Uint8Array.of(
   0x01,
 );
 
-// navigator.deviceMemory below this: the engine, which holds over 3 GB, does not fit.
+// navigator.deviceMemory below this: a game, which takes 2 GB and more, does not fit beside the
+// system. It is rounded down, so a phone of 3 GB tells 2.
 const ENGINE_MIN_MEMORY_GB = 4;
 
 export const ENGINE_NEEDS = {

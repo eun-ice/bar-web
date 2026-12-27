@@ -60,7 +60,14 @@ function toldSizes({ engine, content, contentKnown }) {
   return { total: first + rest, engine: first, content: rest };
 }
 
-export function noticeText(plan, what = "replay") {
+// The memory a game needs, engine, page and graphics together. The light engine (site-engines.mjs)
+// takes about 0.5 GB for a skirmish and up to 1.8 for a large replay, the others over 3.
+function memoryNeededGb(what, light) {
+  if (!light) return 4;
+  return what === "game" ? 2 : 3;
+}
+
+export function noticeText(plan, what = "replay", light = false) {
   const { engine, content, contentKnown, stored } = plan;
   const told = toldSizes(plan);
   const parts = [
@@ -71,7 +78,7 @@ export function noticeText(plan, what = "replay") {
   const kept = stored ? " Part of it is stored on this device already." : "";
   return {
     title: `This ${what} downloads about ${told.total} MB`,
-    text: `${capitalised(parts.join(" and "))}.${kept} Around 4 GB of memory is needed. Consider closing other tabs and using Wi-Fi.`,
+    text: `${capitalised(parts.join(" and "))}.${kept} Around ${memoryNeededGb(what, light)} GB of memory is needed. Consider closing other tabs and using Wi-Fi.`,
   };
 }
 
@@ -85,9 +92,9 @@ export function remember(storage = browserStorage()) {
   }
 }
 
-export function noticeCard(plan, { proceed, home, what }) {
+export function noticeCard(plan, { proceed, home, what, light }) {
   return {
-    ...noticeText(plan, what),
+    ...noticeText(plan, what, light),
     actions: [
       { label: what === "game" ? "Download and play" : "Download and watch", run: proceed },
       ...(home ? [{ label: ACTIONS.recorded, href: home }] : []),

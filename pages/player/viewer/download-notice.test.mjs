@@ -53,7 +53,8 @@ test("what is nearly stored is not worth a question", () => {
 
 test("the card goes on or to the recorded replays, which a site without a home leaves out", () => {
   const proceed = () => {};
-  const card = noticeCard(LACKING, { proceed, home: "http://h/", what: "game" });
+  const card = noticeCard(LACKING, { proceed, home: "http://h/", what: "game", light: true });
+  assert.match(card.text, /Around 2 GB of memory/);
   assert.deepEqual(
     card.actions.map((a) => a.label),
     ["Download and play", "Watch recorded replays"],
@@ -74,4 +75,11 @@ test("an accepted download is remembered, where the browser keeps anything", () 
   assert.equal(accepted(storage), true);
   assert.equal(accepted(null), false);
   remember(null);
+});
+
+test("the memory told is what the engine and the kind of game need", () => {
+  const told = (what, light) => /Around (\d) GB/.exec(noticeText(LACKING, what, light).text)[1];
+  assert.equal(told("game", true), "2");
+  assert.equal(told("replay", true), "3");
+  assert.equal(told("battle", false), "4");
 });

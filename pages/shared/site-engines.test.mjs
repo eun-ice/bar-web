@@ -59,8 +59,9 @@ const LIGHT = { build: "https://d/engine/light/", manifest: "/light" };
 
 test("a game outside BAR's lobby runs the light engine, which has BARb linked", () => {
   const withLight = { ...engine("2026.09.03"), light: LIGHT };
-  assert.deepEqual(engineBuild(withLight), { version: "2026.09.03", ...LIGHT, barb: LIGHT });
-  assert.equal(engineBuild(withLight, { lobby: true }), withLight);
+  const light = { version: "2026.09.03", ...LIGHT, barb: LIGHT, light: true };
+  assert.deepEqual(engineBuild(withLight), light);
+  assert.deepEqual(engineBuild(withLight, { lobby: true }), engine("2026.09.03"));
 });
 
 test("a version without a light engine runs its own everywhere", () => {

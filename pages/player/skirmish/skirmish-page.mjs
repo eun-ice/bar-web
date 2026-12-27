@@ -96,6 +96,7 @@ async function pageAddresses(here = location.href) {
     thumbs,
     home: homeAddress(site, here),
     version: engine?.version ?? null,
+    light: engine?.light === true,
   };
 }
 
@@ -110,11 +111,11 @@ function checkDevice(arch) {
 const archSetup = (setup, arch) =>
   arch === WASM32 ? { ...setup, maxUnits: WASM32_MAX_UNITS } : setup;
 
-async function checkEngine(manifest, { source, setup }) {
+async function checkEngine({ manifest, light, source, setup }) {
   if (!(await engineThere(manifest))) throw new PageProblem("engineOff");
   // a phone is told the download size first
   const content = source.kind === "http" && setup ? { source, setup } : undefined;
-  await askDownload(manifest, "game", { content });
+  await askDownload(manifest, "game", { content, light });
 }
 
 // null where the site has no room page. A development server has them all.
@@ -227,7 +228,7 @@ function recordFor({ chosen, hosted, net }, options) {
 
 async function playGame(options) {
   if (inRoom(params)) requireSameRelease((await readSite(location.href)).release);
-  const { manifest, barbManifest, listed, origins, source, thumbs, home, version } =
+  const { manifest, barbManifest, listed, origins, source, thumbs, home, version, light } =
     await pageAddresses();
   const arch = pageArch();
   checkDevice(arch);
@@ -242,7 +243,7 @@ async function playGame(options) {
   const setup = played && archSetup(played, arch);
   const withBarb = net ? net.ai === "BARb" : needsBarb(setup);
   const engine = gameEngine({ barb, barbManifest, manifest, withBarb });
-  await checkEngine(engine, { source, setup });
+  await checkEngine({ manifest: engine, light, source, setup });
   const record = recordFor({ chosen, hosted, net }, options);
   const game = {
     setup,
