@@ -19,6 +19,7 @@ echo "package $*" >>"$CALLS"
 out=${*: -1}
 id=2026.09.03-i17-0123456789ab
 [[ $1 != --barb ]] || id=2026.09.03-i17-barb-0123456789ab
+[[ $BARB_WASM_BUILD_DIR != *-light ]] || id=2026.09.03-i17-light-0123456789ab
 mkdir -p "$out/$id"
 touch "$out/$id/manifest.json"
 EOF2
@@ -96,6 +97,24 @@ barb_build() {
   for page in engine-replay landing; do
     page_call "$page" | grep -q -- "--engine-only default"
   done
+}
+
+# A kept web build of the light engine, which has BARb linked.
+light_build() {
+  export LIGHT_WASM_BUILD_DIR="$BATS_TEST_TMPDIR/build-light"
+  mkdir -p "$LIGHT_WASM_BUILD_DIR/AI/Skirmish/BARb/stable"
+  touch "$LIGHT_WASM_BUILD_DIR/spring-headless.js" "$LIGHT_WASM_BUILD_DIR/AI/Skirmish/BARb/stable/AIInfo.lua"
+}
+
+@test "with a light build every game may use only it, the landing page only the default" {
+  barb_build
+  light_build
+  "$SCRIPTS/check-built-site.sh" "$OUT"
+  [ -L "$OUT/data/engine/2026.09.03-i17-light-0123456789ab" ]
+  for page in skirmish skirmish-phone skirmish-barb engine-replay; do
+    page_call "$page" | grep -q -- "--engine-light-id 2026.09.03-i17-light-0123456789ab .*--engine-only light"
+  done
+  page_call landing | grep -q -- "--engine-only default"
 }
 
 @test "without a build with BARb no skirmish against BARb is checked" {

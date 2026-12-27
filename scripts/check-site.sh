@@ -32,7 +32,8 @@
 #   --speed N        the engine page's playback speed (default 0: the game's own)
 #   --engine-id ID   with --engine-data: the package under DIR/engine/ to build the site with
 #   --engine-barb-id ID  with --engine-id: the package with BARb linked (build-site.sh --engine-barb)
-#   --engine-only default|barb  with --engine-barb-id: the page may request only that engine's package
+#   --engine-light-id ID  with --engine-id: the light engine's package (build-site.sh --engine-light)
+#   --engine-only default|barb|light  the page may request only that engine's package, of those given
 #   --profile DIR    not with --hosted: the browser profile (engine page default: <out>/profile)
 #   --timeout S      seconds the page may take (default 180; 1800 for the engine page)
 #   --replay ID      the replay of a published folder, from its replays/index.json
@@ -79,6 +80,7 @@ ENGINE_DATA=
 DATA=
 ENGINE_ID=
 ENGINE_BARB_ID=
+ENGINE_LIGHT_ID=
 ENGINE_ONLY=
 ENGINE_REPLAY=
 SKIRMISH=
@@ -112,7 +114,7 @@ declare -A MODE_OPTIONS=(
   [--site]="--page --param --storage --listen --selection --selection-from --profile"
   [--published]="--replay --param --storage --listen"
   [--built]="--replay --landing --param --storage --listen"
-  [--engine-data]="--engine-replay --skirmish --landing --upstream --upstream-cache --site-build --engine-id --engine-barb-id --engine-only --frames --speed --max-download --max-requests --profile --timeout --selection --selection-from --layout --cpu-profile"
+  [--engine-data]="--engine-replay --skirmish --landing --upstream --upstream-cache --site-build --engine-id --engine-barb-id --engine-light-id --engine-only --frames --speed --max-download --max-requests --profile --timeout --selection --selection-from --layout --cpu-profile"
   [--hosted]="--replay --landing --engine-replay --skirmish --frames --speed --max-download --max-requests --listen --timeout --selection --selection-from --renderer --layout --cpu-profile"
 )
 GIVEN=() # the options given, in order
@@ -148,6 +150,7 @@ parse_args() {
       --engine-data) ENGINE_DATA=$(option_value "$@") ;;
       --engine-id) ENGINE_ID=$(option_value "$@") ;;
       --engine-barb-id) ENGINE_BARB_ID=$(option_value "$@") ;;
+      --engine-light-id) ENGINE_LIGHT_ID=$(option_value "$@") ;;
       --engine-only) ENGINE_ONLY=$(option_value "$@") ;;
       --engine-replay) ENGINE_REPLAY=$(option_value "$@") ;;
       --skirmish) SKIRMISH=$(option_value "$@") ;;
@@ -178,8 +181,14 @@ parse_args() {
     (-n $HOSTED && (-n $ID || -n $ENGINE_REPLAY || -n $LANDING || -n $SKIRMISH)) ]] || usage
   [[ -z $ENGINE_DATA || -d $ENGINE_DATA ]] || die "no such folder: $ENGINE_DATA"
   [[ -z $ENGINE_BARB_ID || -n $ENGINE_ID ]] || die "--engine-barb-id goes with --engine-id"
-  [[ -z $ENGINE_ONLY || ($ENGINE_ONLY =~ ^(default|barb)$ && -n $ENGINE_BARB_ID) ]] ||
-    die "--engine-only is default or barb, and goes with --engine-barb-id"
+  [[ -z $ENGINE_LIGHT_ID || -n $ENGINE_ID ]] || die "--engine-light-id goes with --engine-id"
+  case $ENGINE_ONLY in
+    "") ;;
+    default) [[ -n $ENGINE_BARB_ID$ENGINE_LIGHT_ID ]] || die "--engine-only default needs another engine's id" ;;
+    barb) [[ -n $ENGINE_BARB_ID ]] || die "--engine-only barb goes with --engine-barb-id" ;;
+    light) [[ -n $ENGINE_LIGHT_ID ]] || die "--engine-only light goes with --engine-light-id" ;;
+    *) die "--engine-only is default, barb or light" ;;
+  esac
   [[ -z $UPSTREAM || $UPSTREAM =~ ^https?://[^/]+/(.*/)?$ ]] || die "--upstream takes an address ending in /"
   [[ $FRAMES =~ ^[1-9][0-9]*$ && $SPEED =~ ^[0-9]+$ && $MAX_DOWNLOAD_MB =~ ^[1-9][0-9]*$ &&
     $MAX_REQUESTS =~ ^[1-9][0-9]*$ ]] ||
@@ -365,11 +374,13 @@ profile_port() {
 }
 
 # $1 is the default engine's package.
-forbid_other_engine() {
-  case $ENGINE_ONLY in
-    default) CHECK_ARGS+=(--forbid "/engine/$ENGINE_BARB_ID") ;;
-    barb) CHECK_ARGS+=(--forbid "/engine/$1") ;;
-  esac
+forbid_other_engines() {
+  [[ -n $ENGINE_ONLY ]] || return 0
+  local -A packages=([default]=$1 [barb]=$ENGINE_BARB_ID [light]=$ENGINE_LIGHT_ID)
+  local kind
+  for kind in default barb light; do
+    [[ $kind == "$ENGINE_ONLY" || -z ${packages[$kind]} ]] || CHECK_ARGS+=(--forbid "/engine/${packages[$kind]}")
+  done
 }
 
 # The site at $SITE for data host $1 and the engine options after it, from --site-build's build if given.
@@ -397,7 +408,8 @@ site_for_engine_data() {
   rm -rf "$SITE"
   local engine=(--engine "$data/engine/$package/")
   [[ -z $ENGINE_BARB_ID ]] || engine+=(--engine-barb "$data/engine/$ENGINE_BARB_ID/")
-  forbid_other_engine "$package"
+  [[ -z $ENGINE_LIGHT_ID ]] || engine+=(--engine-light "$data/engine/$ENGINE_LIGHT_ID/")
+  forbid_other_engines "$package"
   build_engine_site "$data" "${engine[@]}" >"$OUT/build.log"
   SERVE_ARGS+=(--headers --no-feedback)
   serve_behind_login

@@ -73,15 +73,16 @@ serve() {
 
 main() {
   parse_args "$@"
-  local out site_origin data_port engine barb
+  local out site_origin data_port engine barb light
   out=${LOCAL_SITE_DIR:-$(bar_web_root)/runs/local-site}
   mapfile -t PACKAGES < <(packages)
-  ((${#PACKAGES[@]} == 2)) || die "expected two engine packages, got: ${PACKAGES[*]}"
+  ((${#PACKAGES[@]} == 3)) || die "expected three engine packages, got: ${PACKAGES[*]}"
   rm -rf "$out"
   mkdir -p "$out"
   data_folder "$out/data" "${PACKAGES[@]}"
   engine=$(basename "${PACKAGES[0]}")
   barb=$(basename "${PACKAGES[1]}")
+  light=$(basename "${PACKAGES[2]}")
   site_origin=http://127.0.0.1:$PORT
   data_port=$((PORT + 1))
   trap stop_servers EXIT
@@ -90,9 +91,9 @@ main() {
     --cors "$site_origin" --upstream "$UPSTREAM" \
     --upstream-cache "$(bar_web_root)/cache/local-site/upstream"
   local data=http://127.0.0.1:$data_port/
-  log "building the site (engine $engine, BARb $barb)"
+  log "building the site (engine $engine, BARb $barb, light $light)"
   "$SCRIPTS/build-site.sh" --data "$data" --engine "${data}engine/$engine/" \
-    --engine-barb "${data}engine/$barb/" --online --out "$out/site" >"$out/build.log"
+    --engine-barb "${data}engine/$barb/" --engine-light "${data}engine/$light/" --online --out "$out/site" >"$out/build.log"
   serve "$out/site" "$PORT" "$out/site-server.log" --headers --no-feedback
   echo "$site_origin/play"
   wait

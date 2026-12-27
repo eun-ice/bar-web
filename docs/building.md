@@ -52,6 +52,8 @@ WASM_LTO=1 WASM_ARCH=wasm32 WASM_ENV=web WASM_AIS=barb RECOIL_DIR=<export> WASM_
 BARB_WASM_BUILD_DIR=<barb dir> scripts/package-engine.sh --barb --wasm32 <barb dir32> --out <dir> # the one it names with --engine-barb
 ```
 
+The light engine, which the games outside BAR's lobby run ([engine/light](../engine/light/README.md)), is the BARb build of a checkout patched with `ENGINE_EDITION=light scripts/engine-patches.sh apply "$SRC"`, packaged the same way: the package a site build names with `--engine-light`. `scripts/build-site-engine.sh --light` does all of it.
+
 A package carries both architectures: the wasm64 build, and the wasm32 build of the same engine (its script and wasm under `wasm32/`, the manifest's `wasm32`) for browsers without 64-bit WebAssembly memory, such as Safari; the engine's data files are shared ([engine-port.md](engine-port.md), "The 32-bit build").
 
 The site's packages are built with link-time optimization (`WASM_LTO=1`, the engine's `RECOIL_WASM_LTO`): measured on an earlier recording of the `standard` benchmark battle, the simulation ran about 12 % faster for wasm64 and 15 % for wasm32, for a link of about 80 seconds each. To compare two builds, use the benchmark of [testing.md](testing.md), "The simulation's speed". The headless GL and SDL stubs stay out of it (the comment in `rts/build/cmake/Wasm/RecoilWasm.cmake` says why). `build-wasm.sh` leaves it off unless asked, for quick local builds; `build-site-engine.sh` turns it on unless `WASM_LTO=0`, which is only for local iteration (`WASM_LTO=0 scripts/build-local-engine.sh`), never for a package that is published.

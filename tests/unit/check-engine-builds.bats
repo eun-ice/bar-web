@@ -43,9 +43,9 @@ checkout() {
   echo "export const LIVE_VERSION = 1;" >"$CHECKOUT/interface/src/definition/version.ts"
   touch "$CHECKOUT/engine/barb/$NEW/barb.patch"
   make_executable "$CHECKOUT/scripts/build-site-engine.sh" <<'BUILD'
-barb=
-[[ $1 != --barb ]] || barb=" barb"
-echo "$ENGINE_VERSION$barb" >>"$BUILDS"
+kind=
+[[ $1 != --barb && $1 != --light ]] || kind=" ${1#--}"
+echo "$ENGINE_VERSION$kind" >>"$BUILDS"
 echo "linking $ENGINE_VERSION"
 [[ $ENGINE_VERSION != "${FAILS:-}" ]]
 BUILD
@@ -79,6 +79,17 @@ change_series() {
   touch "$CHECKOUT/engine/barb/$OLD/barb.patch"
   check_builds
   [ "$(built)" = "$OLD,$OLD barb,$NEW,$NEW barb" ]
+}
+
+@test "a version's light engine is built after the versions, and alone when only its patch changed" {
+  mkdir -p "$CHECKOUT/engine/light/$OLD"
+  echo a >"$CHECKOUT/engine/light/$OLD/recoil.patch"
+  git -C "$CHECKOUT" add -A
+  check_builds
+  [ "$(built)" = "$OLD,$NEW,$NEW barb,$OLD light" ]
+  echo b >"$CHECKOUT/engine/light/$OLD/recoil.patch"
+  check_builds
+  [ "$(built)" = "$OLD light" ]
 }
 
 @test "nothing is built when no key changed" {

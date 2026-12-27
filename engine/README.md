@@ -17,6 +17,10 @@ The engine versions we support: one folder per upstream release tag, `versions/<
 - BARb (`AI/Skirmish/BARb`, BAR's skirmish AI) has its own series per version in [`barb/<tag>/`](barb/README.md), applied by the same script after these.
 - Applied, checked and written by `scripts/engine-patches.sh apply|check|export`.
 
+## light/
+
+The light engine, which every game outside BAR's lobby runs: a patch on top of a version's own series that leaves out what only drawing needs and sizes tables to their use. See [light/README.md](light/README.md).
+
 ## RecoilModule.cmake
 
 Our code in the engine, attached through the series' one hook: configure the patched engine with `-DRECOIL_EXTRA_MODULES=<this directory>`, and it includes this file once every engine target is defined. The contract: a module directory holds a `RecoilModule.cmake` that adds its sources, include folders and libraries to the engine targets it wants; the engine reaches the code only through its weak calls. Without the option the engine is the plain one.

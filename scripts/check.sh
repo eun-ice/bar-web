@@ -213,6 +213,9 @@ engine_patches() {
   for version in $(scripts/engine-versions.sh); do
     ENGINE_VERSION=$version engine_patches_of "$version" || return 1
   done
+  for version in $(scripts/engine-versions.sh --light); do
+    ENGINE_EDITION=light ENGINE_VERSION=$version engine_patches_of "$version" || return 1
+  done
 }
 
 engine_patches_of() {

@@ -49,6 +49,8 @@ WASM_BUILD_DIR=<dir>/<tag>/build-wasm64-web scripts/browser-replay.sh --headless
   <rehearsal>/battle/benchmark-standard.sdfz <out>    # the rehearsal's battle in a page, every frame's checksum compared
 ```
 
+The default version also has a light engine ([engine/light](../engine/light/README.md)), built with `--light`. When the default moves to the new version, its light patch moves with it.
+
 `--view wasm=32` with `WASM32_BUILD_DIR=<dir>/<tag>/build-wasm32-web` plays it with the 32-bit build. A clone without the release's tag needs `ENGINE_MIRROR=` (empty) for the builds: the source then comes from upstream. Keep 10 GB of disk free.
 
 `scripts/check-built-site.sh` with these builds (`WASM_BUILD_DIR`, `BARB_WASM_BUILD_DIR` and their `WASM32_` forms) plays the skirmish pages, one of them against BARb. Its engine replay fails until the data host has a replay of the release.
@@ -56,7 +58,7 @@ WASM_BUILD_DIR=<dir>/<tag>/build-wasm64-web scripts/browser-replay.sh --headless
 ## 5. Once BAR's launcher starts it
 
 1. Rebase the branch with the series and run `scripts/check.sh`. `tools/replay/src/publish/recording.test.ts` fails on a new series, since it is a source of the recordings: enter the fingerprint it prints, and leave the recordings' version alone (no recording of another engine changes).
-2. Publish both packages of step 4 under their keys, `ENGINE_VERSION=<tag> scripts/engine-key.sh` and the same with `--barb` (the infrastructure repository's `publish-engine.sh --key <key>`). A deploy refuses a version without them. Build them again first if the key changed since.
+2. Publish both packages of step 4 under their keys, `ENGINE_VERSION=<tag> scripts/engine-key.sh` and the same with `--barb` (and `--light`, where the version has one; the infrastructure repository's `publish-engine.sh --key <key>`). A deploy refuses a version without them. Build them again first if the key changed since.
 3. Merge, then deploy as usual. The site lists every version it has a package of.
 4. When most players run it, name it in `engine/default-version.txt`. Our own games and the recorder follow it ([releases.md](releases.md)), so this needs a new pr-downloader and a new release too.
 

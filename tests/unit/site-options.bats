@@ -63,10 +63,10 @@ refused() {
     "$SCRIPTS/check-site.sh" --built / --landing --engine-barb-id b
 }
 
-@test "check-site.sh takes --engine-only default or barb, beside the engine with BARb" {
-  refused "--engine-only is default or barb" \
+@test "check-site.sh takes --engine-only for an engine it was given" {
+  refused "--engine-only is default, barb or light" \
     "$SCRIPTS/check-site.sh" --engine-data "$BATS_TEST_TMPDIR" --landing --engine-id a --engine-barb-id b --engine-only both
-  refused "--engine-only is default or barb, and goes with --engine-barb-id" \
+  refused "--engine-only default needs another engine" \
     "$SCRIPTS/check-site.sh" --engine-data "$BATS_TEST_TMPDIR" --landing --engine-id a --engine-only default
 }
 

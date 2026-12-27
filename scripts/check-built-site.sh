@@ -69,21 +69,37 @@ available_gb() {
   free -g | awk '/^Mem:/ { print $7 }'
 }
 
-has_barb_build() {
+# The wasm64 web build of the light engine: LIGHT_WASM_BUILD_DIR, else the one kept beside the
+# engine's for the live version.
+light_web_build_dir() {
+  echo "${LIGHT_WASM_BUILD_DIR:-$(bar_web_root)/builds/live$(live_version)/wasm64-web-light}"
+}
+
+# The web build of kind $1: the version's own (none), with BARb (--barb) or the light engine (--light).
+kind_build_dir() {
+  case $1 in
+    --barb) barb_web_build_dir ;;
+    --light) light_web_build_dir ;;
+    *) web_build_dir ;;
+  esac
+}
+
+# Whether there is a build of kind $1, --barb or --light. Both have BARb linked.
+has_build() {
   local build
-  build=$(barb_web_build_dir)
+  build=$(kind_build_dir "$1")
   [[ -f $build/spring-headless.js && -f $build/AI/Skirmish/BARb/stable/AIInfo.lua ]]
 }
 
-# The 32-bit web build the package of kind $1 (--barb or none) carries.
+# The 32-bit web build the package of kind $1 carries.
 wasm32_build_dir() {
   local kept
   kept="$(bar_web_root)/builds/live$(live_version)/wasm32-web"
-  if [[ -n $1 ]]; then
-    echo "${BARB_WASM32_BUILD_DIR:-$kept-barb}"
-  else
-    echo "${WASM32_BUILD_DIR:-$kept}"
-  fi
+  case $1 in
+    --barb) echo "${BARB_WASM32_BUILD_DIR:-$kept-barb}" ;;
+    --light) echo "${LIGHT_WASM32_BUILD_DIR:-$kept-light}" ;;
+    *) echo "${WASM32_BUILD_DIR:-$kept}" ;;
+  esac
 }
 
 # Whether the 32-bit build $1 is there and made from the source of the wasm64 build $2,
@@ -107,11 +123,13 @@ both_build_files() {
 }
 
 inputs() {
+  local kind
   both_build_files "$(web_build_dir)" "$(wasm32_build_dir "")"
-  if has_barb_build; then
-    echo "barb"
-    both_build_files "$(barb_web_build_dir)" "$(wasm32_build_dir --barb)"
-  fi
+  for kind in --barb --light; do
+    has_build "$kind" || continue
+    echo "${kind#--}"
+    both_build_files "$(kind_build_dir "$kind")" "$(wasm32_build_dir "$kind")"
+  done
   echo "data $(data_host)"
 }
 
@@ -137,11 +155,11 @@ package_inputs() {
   [[ -z $src ]] || tree_hash "$src/cont"
 }
 
-# Packages a web build once per build and packager (--barb: the build with BARb). Prints its folder.
+# Packages the web build of kind $1 once per build and packager. Prints its folder.
 # The packager's sources are among the engine key's inputs (engine-key.sh --list).
 engine_package() {
   local kind=${1:-} key dir build build32 sources hashed wasm32=()
-  if [[ -n $kind ]]; then build=$(barb_web_build_dir); else build=$(web_build_dir); fi
+  build=$(kind_build_dir "$kind")
   build32=$(wasm32_build_dir "$kind")
   hashed=$(package_inputs "$build")
   if goes_with "$build32" "$build"; then
@@ -152,12 +170,14 @@ engine_package() {
   fi
   mapfile -t sources < <("$SCRIPTS/engine-key.sh" --list)
   key=$(stamp_key "$REPO" "$kind $hashed" "${sources[@]}")
-  dir="$(cache_dir)/engine/${kind:+barb-}${key:0:16}"
+  dir="$(cache_dir)/engine/${kind:+${kind#--}-}${key:0:16}"
   if [[ ! -f $dir/done ]]; then
     rm -rf "$dir"
     mkdir -p "$dir"
     # set -e does not hold in a command substitution: a failed packaging must not mark it done.
-    "${PACKAGE_ENGINE:-$SCRIPTS/package-engine.sh}" ${kind:+"$kind"} "${wasm32[@]}" --out "$dir" >&2 || return 1
+    # The packager's --barb is a build with BARb linked, which the light engine is too.
+    BARB_WASM_BUILD_DIR=$build "${PACKAGE_ENGINE:-$SCRIPTS/package-engine.sh}" ${kind:+--barb} "${wasm32[@]}" \
+      --out "$dir" >&2 || return 1
     touch "$dir/done"
   fi
   find "$dir" -mindepth 2 -maxdepth 2 -name manifest.json -printf '%h\n' | head -n 1
@@ -179,9 +199,10 @@ data_folder() {
 }
 
 engine_ids() {
-  local package=$1 barb=$2
+  local package=$1 barb=$2 light=$3
   echo "--engine-id $(basename "$package")"
   [[ -z $barb ]] || echo "--engine-barb-id $(basename "$barb")"
+  [[ -z $light ]] || echo "--engine-light-id $(basename "$light")"
 }
 
 check_page() {
@@ -193,18 +214,28 @@ check_page() {
     --site-build "$out/site-build" "$@" --out "$out/$name"
 }
 
-# The engine a page may request: BARb's for the skirmish pages, else the default.
+# The engine page $1 may request on a site with the engine ids $2: the light one for every game,
+# without one BARb's for the skirmish pages and the default elsewhere. Nothing where the site has
+# only one engine.
 only_engine() {
-  [[ $1 == skirmish* ]] && echo barb || echo default
+  local page=$1 ids=$2
+  if [[ $ids == *--engine-light-id* && $page != landing ]]; then
+    echo light
+  elif [[ $ids == *--engine-barb-id* && $page == skirmish* ]]; then
+    echo barb
+  elif [[ $ids == *--engine-barb-id* || $ids == *--engine-light-id* ]]; then
+    echo default
+  fi
 }
 
 run_pages() {
-  local out=$1 data=$2 host=$3 replay=$4 ids=() name failed=() options
+  local out=$1 data=$2 host=$3 replay=$4 ids=() name failed=() options only
   read -ra ids <<<"$5"
   for name in "${ORDER[@]}"; do
     read -ra options <<<"${PAGES[$name]/REPLAY/$replay}"
     [[ ${options[0]} == --landing ]] || options+=(--frames "$FRAMES")
-    [[ ${ids[*]} != *--engine-barb-id* ]] || options+=(--engine-only "$(only_engine "$name")")
+    only=$(only_engine "$name" "$5")
+    [[ -z $only ]] || options+=(--engine-only "$only")
     check_page "$out" "$data" "$host" "$name" "${ids[@]}" "${options[@]}" || failed+=("$name")
   done
   ((${#failed[@]} == 0)) || die "built site: failed: ${failed[*]} (logs under $out)"
@@ -217,7 +248,7 @@ main() {
     return
   fi
   (($# <= 1)) || die "usage: $0 [out-dir | --inputs]"
-  local build host out package barb replay
+  local build host out package barb light replay
   build=$(web_build_dir)
   [[ -f $build/spring-headless.js ]] || skip "no web build at $build (set WASM_BUILD_DIR, or link one there: docs/building.md)"
   host=$(data_host)
@@ -231,18 +262,25 @@ main() {
   package=$(engine_package)
   [[ -n $package ]] || die "no engine package made from $build"
   barb=
-  if has_barb_build; then
+  if has_build --barb; then
     barb=$(engine_package --barb)
     [[ -n $barb ]] || die "no engine package made from $(barb_web_build_dir)"
   else
     log "built site: no web build with BARb at $(barb_web_build_dir): the site has no BARb"
   fi
-  [[ -z $barb ]] || ORDER=(skirmish skirmish-phone "$BARB_PAGE" engine-replay landing)
+  light=
+  if has_build --light; then
+    light=$(engine_package --light)
+    [[ -n $light ]] || die "no engine package made from $(light_web_build_dir)"
+  else
+    log "built site: no web build of the light engine at $(light_web_build_dir): the site has none"
+  fi
+  [[ -z $barb$light ]] || ORDER=(skirmish skirmish-phone "$BARB_PAGE" engine-replay landing)
   replay=${CHECK_SITE_REPLAY:-$(first_engine_replay "$host")}
   [[ -n $replay ]] || die "no playable replay in ${host}replays/engine.json"
   local data
-  data=$(data_folder "$out" "$package" ${barb:+"$barb"})
-  run_pages "$out" "$data" "$host" "$replay" "$(engine_ids "$package" "$barb" | xargs)"
+  data=$(data_folder "$out" "$package" ${barb:+"$barb"} ${light:+"$light"})
+  run_pages "$out" "$data" "$host" "$replay" "$(engine_ids "$package" "$barb" "$light" | xargs)"
 }
 
 main "$@"

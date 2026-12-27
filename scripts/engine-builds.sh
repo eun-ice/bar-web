@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # The check's engine builds: each engine version whose key (scripts/engine-key.sh) has no
 # passed build is built as its site packages are (scripts/build-site-engine.sh), BARb's too
-# where the version has a series. Sourced by check.sh, after lib.sh, stamps.sh and
+# where the version has a series and its light engine where it has one. Sourced by check.sh, after lib.sh, stamps.sh and
 # processes.sh; adds to its FAILED and TIMES.
 
 # Kept between checks: the logs, and the work folder of a build that failed.
@@ -19,11 +19,15 @@ engine_builds() {
   for version in $("$REPO/scripts/engine-versions.sh"); do
     engine_build_step "$version"
   done
+  for version in $("$REPO/scripts/engine-versions.sh" --light); do
+    engine_build_step "$version" --light
+  done
 }
 
+# The version's engine and its BARb build, or with --light its light engine.
 engine_build_step() {
-  local version=$1 name="engine build $1" key note reason
-  if ! key=$(ENGINE_VERSION=$version "$REPO/scripts/engine-key.sh"); then
+  local version=$1 kind=${2:-} name="engine build $1${2:+ ${2#--}}" key note reason
+  if ! key=$(ENGINE_VERSION=$version "$REPO/scripts/engine-key.sh" ${kind:+"$kind"}); then
     FAILED+=("$name (no engine key)")
   elif note=$(stamp_passed "$name" "$key"); then
     # Stamps are dropped by age: one that is still asked for stays.
@@ -33,7 +37,7 @@ engine_build_step() {
     log "$name: left out, $reason"
     TIMES+=("$(printf '%5s   %s' - "$name (NOT CHECKED: $reason)")")
   else
-    engine_build_new "$version" "$key"
+    engine_build_new "$version" "$key" "$kind"
   fi
 }
 
@@ -52,33 +56,37 @@ engine_build_impossible() {
 }
 
 engine_build_new() {
-  local version=$1 key=$2 start=$SECONDS output
+  local version=$1 key=$2 kind=$3 start=$SECONDS output name="engine build $1${3:+ ${3#--}}"
   output=$(engine_build_dir)/logs/$key.log
   mkdir -p "$(dirname "$output")"
-  log "engine build $version: building key $key, log $output"
-  if ! with_heavy_lock engine_build_locked "$version" "$key" "$output"; then
-    FAILED+=("engine build $version (log: $output)")
+  log "$name: building key $key, log $output"
+  if ! with_heavy_lock engine_build_locked "$version" "$key" "$output" "$kind"; then
+    FAILED+=("$name (log: $output)")
   fi
-  TIMES+=("$(printf '%5ds  %s' $((SECONDS - start)) "engine build $version")")
+  TIMES+=("$(printf '%5ds  %s' $((SECONDS - start)) "$name")")
 }
 
 # The lock is taken outside watched: waiting for it is not silence.
 engine_build_locked() {
-  local version=$1 key=$2 output=$3
+  local version=$1 key=$2 output=$3 kind=$4 name="engine build $1${4:+ ${4#--}}"
   # Another check may have built it while this one waited.
-  ! stamp_passed "engine build $version" "$key" >/dev/null || return 0
-  (cd "$REPO" && watched engine_build_logged "$version" "$output") || return 1
-  stamp_record "engine build $version" "$key" "$REPO"
+  ! stamp_passed "$name" "$key" >/dev/null || return 0
+  (cd "$REPO" && watched engine_build_logged "$version" "$output" "$kind") || return 1
+  stamp_record "$name" "$key" "$REPO"
   # Gigabytes; the compiler cache keeps what makes the next build quick.
-  rm -rf "$(engine_build_dir)/work/$version" "$(engine_build_dir)/packages"
+  rm -rf "$(engine_build_dir)/work/$version${kind:+-${kind#--}}" "$(engine_build_dir)/packages"
 }
 
 engine_build_logged() {
-  engine_build "$1" 2>&1 | tee "$2" | once_a_minute
+  engine_build "$1" "$3" 2>&1 | tee "$2" | once_a_minute
 }
 
 engine_build() {
-  local version=$1
+  local version=$1 kind=$2
+  if [[ -n $kind ]]; then
+    engine_build_package "$version" "$kind"
+    return
+  fi
   engine_build_package "$version" || return 1
   if [[ -f $(ENGINE_VERSION=$version barb_series_dir)/barb.patch ]]; then
     engine_build_package "$version" --barb
@@ -109,5 +117,6 @@ engine_build_inputs() {
   local version
   for version in $("$REPO/scripts/engine-versions.sh"); do
     ENGINE_VERSION=$version "$REPO/scripts/engine-key.sh" --list
+    ENGINE_EDITION=light ENGINE_VERSION=$version "$REPO/scripts/engine-key.sh" --list
   done | sort -u
 }

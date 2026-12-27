@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Build the site's engine packages locally as the deploy does (build-site-engine.sh), in a
 # kept work folder, to try engine/ changes in a local site. Idempotent; runs under the heavy
-# lock, niced. Prints the package folders, default first, BARb second.
+# lock, niced. Prints the package folders: default, BARb, light.
 #
-# Usage: scripts/build-local-engine.sh [--default-only | --barb-only]
+# Usage: scripts/build-local-engine.sh [--default-only | --barb-only | --light-only]
 #   LOCAL_ENGINE_WORK   kept work folder (default $BAR_WEB_ROOT/builds/live<version>/site-work)
 #   LOCAL_ENGINE_OUT    package output (default <work>/packages); same contents are reused
 #   WASM_LTO=1          0: no link-time optimization, a quicker link
@@ -12,14 +12,15 @@ set -euo pipefail
 SCRIPTS="$(cd "$(dirname "$0")" && pwd)"
 source "$SCRIPTS/lib.sh"
 
-VARIANTS=(default barb)
+VARIANTS=(default barb light)
 
 parse_args() {
   case "$*" in
     "") ;;
     --default-only) VARIANTS=(default) ;;
     --barb-only) VARIANTS=(barb) ;;
-    *) die "usage: $0 [--default-only | --barb-only]" ;;
+    --light-only) VARIANTS=(light) ;;
+    *) die "usage: $0 [--default-only | --barb-only | --light-only]" ;;
   esac
 }
 
@@ -28,9 +29,9 @@ work_dir() {
 }
 
 build_variant() {
-  local work=$1 out=$2 variant=$3 barb=()
-  [[ $variant != barb ]] || barb=(--barb)
-  nice -n 10 "$SCRIPTS/build-site-engine.sh" "${barb[@]}" --work "$work" --out "$out"
+  local work=$1 out=$2 variant=$3 kind=()
+  [[ $variant == default ]] || kind=("--$variant")
+  nice -n 10 "$SCRIPTS/build-site-engine.sh" "${kind[@]}" --work "$work" --out "$out"
 }
 
 build_all() {

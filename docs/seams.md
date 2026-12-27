@@ -2,7 +2,7 @@
 
 Every edit to an existing Recoil file: file, lines, reason, and behaviour when our options are off.
 
-**State:** the engine is upstream's Recoil at the release tag `2026.09.03` (commit `8688dcc`) plus the patch series in `engine/versions/2026.09.03/` (`recoil.patch`, `streflop.patch`, `pr-downloader.patch`; the tag is named in `upstream.txt`). The rows below are that version's; another supported version has its own folder. The streflop and pr-downloader patches apply to the commits the tag pins (`570f86f` and `185cfba`). How to get and patch the source is in [building.md](building.md). Seams add lines rather than change upstream's lines, except where ours is appended to an existing list of platforms or modes.
+**State:** the engine is upstream's Recoil at the release tag `2026.09.03` (commit `8688dcc`) plus the patch series in `engine/versions/2026.09.03/` (`recoil.patch`, `streflop.patch`, `pr-downloader.patch`; the tag is named in `upstream.txt`). The rows below are that version's; another supported version has its own folder. The light engine's edits, on top of these, are in [engine/light](../engine/light/README.md). The streflop and pr-downloader patches apply to the commits the tag pins (`570f86f` and `185cfba`). How to get and patch the source is in [building.md](building.md). Seams add lines rather than change upstream's lines, except where ours is appended to an existing list of platforms or modes.
 
 **Budget:** the edits' size is in [Budget](#budget), below the tables.
 

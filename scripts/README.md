@@ -42,7 +42,7 @@ Build, check and browser scripts. Each script's header says what it does and how
 | `engine-unit-tests.sh` | build and run the native unit tests of the engine module's engine-free code, `engine/tests/` (the host's compiler, a stand-in for the engine's reads; `ENGINE_TESTS_DIR` keeps the objects between runs) |
 | `engine-key.sh` | The site engine's key of one engine version (`ENGINE_VERSION`): the engine tag, the live version and a hash of what the package is made from (`--list`: those files), which leaves out the recorder, the tests and the READMEs of `engine/` |
 | `engine-builds.sh` | `check.sh`'s builds of the engine versions whose key was not built before (sourced, not run) |
-| `engine-versions.sh` | The engine versions this repository supports (`engine/versions/<tag>/`), oldest first (`--barb`: those with a BARb series; `--default`: the default, `engine/default-version.txt`); the other engine scripts take one as `ENGINE_VERSION`, by default the default |
+| `engine-versions.sh` | The engine versions this repository supports (`engine/versions/<tag>/`), oldest first (`--barb`: those with a BARb series; `--light`: those with a light engine; `--default`: the default, `engine/default-version.txt`); the other engine scripts take one as `ENGINE_VERSION`, by default the default |
 | `install-texture-tools.sh` | The pinned phone texture encoders (astcenc, etcpak) |
 | `install-shader-tools.sh` | The pinned shader validators (naga for WGSL, glslang for GLSL) that `renderer/ts/shader-gen`'s tests run every generated shader through |
 | `extract-map.sh` | Unpacks a map archive for the asset readers |
