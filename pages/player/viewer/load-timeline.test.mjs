@@ -31,6 +31,21 @@ test("each stretch runs from one milestone to the next, from the first phase on"
   });
 });
 
+test("the time a player takes to place a start is no part of the game's load", () => {
+  const placed = phases([
+    ["engine-game", 9600],
+    ["shown", 20600],
+    ["start", 50600],
+    ["first-picture", 51000],
+  ]);
+  assert.deepEqual(loadTimeline(placed), {
+    map_ms: 0,
+    game_ms: 11000,
+    shown_ms: 0,
+    ready_ms: 30400,
+  });
+});
+
 test("a milestone that never came leaves its stretch out and its time goes to the next", () => {
   const noMap = FULL.filter((p) => p.phase !== "engine-game");
   const spans = loadTimeline(noMap);
