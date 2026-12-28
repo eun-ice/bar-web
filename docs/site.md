@@ -112,6 +112,7 @@ the oldest browsers lack in the pages' and renderers' sources.
 | every file under a recording's key (start file, chunks, world files, manifest, assets list, stats, cameras, thumbnail) | the key changes with any input and a key is never rewritten | `public, max-age=31536000, immutable` |
 | site bundles: JS, CSS, workers, icons, the engine's script | every one carries its content's hash in its name (`scripts/build-site.sh`: each page's module scripts, inline ones too, bundled into one file per script, but one marked `data-inline`, which stays in the page; workers bundled first and their hashed names written into the code that starts them, a worker's name hashed from its bytes and the content security policy its path is served with on a neutral site, since the browser keeps that policy with the cached file and runs the worker under it (a change of the policy's rules with the bytes unchanged gives a new name: `workerPolicy` in `pages/site/site-json.ts`, `neutralConfig` in `site-build.ts`; a change of a site's data sources alone does not, so a browser that keeps such a worker runs it under the old sources until the next change of the rules: keep a site's data sources stable); esbuild's chunks; stylesheets; icons); the engine's script keeps its name in the engine build's folder, whose name ends in the package's hash | hashed: `public, max-age=31536000, immutable` |
 | the Ultra quality's unit models (`finer-models/`, by SHA-256) and their list (`finer-models/model-sets/ultra.json`) | the name is the hash; the list changes, and an empty one (`{}`) switches the models off | as content; the list 30 seconds |
+| the snapshots of a loaded game (`snapshots/<engine package>/<hash>.snap.br`) and their index (`snapshots/<engine package>/index.json`) | named by content; the index changes, and taking it out switches the snapshots off | as content; the index `public, max-age=60, stale-while-revalidate=600` |
 | the pages, `site.json`, `debug/config.json`, the web manifest, the engine page's manifest | fixed names (the pages' addresses are the share links) | `no-cache` (asked again with a validator: a 304 of a few hundred bytes) |
 | `replays/index.json`, the paged lists' heads (`replays/list.json`, `replays/engine-list.json`), `replays/<id>.json` | fixed names, must change | `public, max-age=60, stale-while-revalidate=600` |
 | the paged lists' pages and search files (`replays/pages/<hash>-<salt>.json`) | named by content and writer, never change | `public, max-age=31536000, immutable` |
@@ -123,12 +124,26 @@ The site's `_headers` keeps the hashed files with a few path patterns, `/code/*`
 - **Recording files** (`*.br`: chunks, tracks, header) are stored Brotli 9 and served as stored: `Content-Encoding: br` and `Cache-Control: public, max-age=31536000, immutable, no-transform` (`no-transform` keeps a proxy or CDN from decoding or encoding them again; the dev server sends it too). The CDN does not compress a response that already has a `Content-Encoding`.
 - **Content files** (`pool/xx/<md5>.gz`, `sha256/xx/<hash>.gz`) are gzip files that the page unpacks itself (`pages/player/watch/assets.mjs`). They are stored **without** `Content-Encoding` (`application/octet-stream`, which the CDN does not compress). With `Content-Encoding: gzip` the browser would unpack them, and a cross-origin page cannot see that header unless `Access-Control-Expose-Headers: Content-Encoding` is set (it is not CORS-safelisted), so the page would try to unpack them a second time and fail.
 - **Packs** (`packs/<sha256>.pack.br`, `pages/player/data/bundles.mjs`) are a game version's files unpacked, end to end, about 6 MB to a pack, stored Brotli 11 and served with `Content-Encoding: br` and `no-transform`, so the browser unpacks them. The hash, the size and the files' places are those of the unpacked bytes; the list (`packs/<package md5>.json`) says beside them what is sent, which the page's progress counts. The page writes the unpacked files into its store, where the engine reads them as it reads any pool file that is not gzip.
+- **Snapshots** (`snapshots/<engine package>/<hash>.snap.br`) are stored Brotli 11 with a window of 24 bits and served with `Content-Encoding: br` and `no-transform`, so the browser unpacks them as they come.
 - **Maps and packages** are `application/octet-stream` without `Content-Encoding`: the archive is 7z, the package gzip.
 - **JSON** (manifests, assets lists, statistics, the index, the lists) is stored plain and compressed on the way by the CDN for each request.
 
 A download that breaks off goes on with an HTTP `Range` request, which counts the bytes as stored. So only files without a `Content-Encoding` and with a strong `ETag` are continued: pool files, packages, bundles and maps, which are nearly all of a load's bytes. The engine's files (`.br`) and the packs start anew, and packs are small for that reason: browsers ask for a range with `Accept-Encoding: identity`, and the host then sends the whole file decoded. So does the JSON, whose compressed answers carry a weak `ETag`. `Range` alone needs no preflight in current browsers, and the data host's rules allow it for older ones, but not `If-Range`, so the page compares the `ETag` and the size in `Content-Range` itself. The data host exposes both headers.
 
 `scripts/check-encoding.sh` checks that the data host keeps these encodings apart ([testing.md](testing.md)).
+
+## Snapshots of a loaded game
+
+A skirmish of the default setup starts from a snapshot of the engine as it is once it has loaded that game, where the data host has one ([engine-port.md](engine-port.md), "Starting from a snapshot"). `content/snapshots/<engine package>/index.json` lists them by a key: a hash of everything baked into the engine's memory (the engine package and width, its arguments and settings, the start script with the game version, map, sides and AIs, and the format). A page looks for its own key and takes no other, so a snapshot that does not fit is never used, and a site without one loads as before.
+
+**When to make them.** After a change of the light engine's package, of `PINNED_GAME`, or of what the page hands the engine for the default setup (start script, settings, arguments), before the site with the change is deployed:
+
+```sh
+scripts/browser-replay.sh --skirmish --site-only --headless WORK    # WASM_BUILD_DIR and WASM32_BUILD_DIR: the package's builds
+scripts/browser-test.sh --make-snapshots WORK/site ENGINE-PACKAGE   # both widths, into WORK/site/content/snapshots
+```
+
+Each snapshot is tried in a second page before the tool ends. The hosting's `ops snapshots` uploads the folder and `ops undo-snapshots` takes the indexes out. A new game version on the data host needs none: only the pinned version, which the default setup names, has a snapshot.
 
 ## Content security policy and other headers
 
