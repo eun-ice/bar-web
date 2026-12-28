@@ -26,6 +26,14 @@ export async function barDefaults() {
   };
 }
 
+// What a start fetches follows from this and the setup (skirmish/start-ahead.mjs).
+export const startRequest = (options) => ({
+  phone: screenNow().coarse,
+  defaultSettings: viewerSettings({ luaUI: LUA_UI }),
+  workers: options.workers,
+  snapshots: options.snapshots,
+});
+
 export function workerRequest(
   manifestUrl,
   options,
@@ -35,12 +43,11 @@ export function workerRequest(
   return {
     manifest: manifestUrl,
     arch,
-    phone: screenNow().coarse,
+    ...startRequest(options),
     source: net?.source ?? source,
     origins,
     ...(net ? net.request : { setup }),
     ...(hostRoom ? { hostRoom } : {}),
-    defaultSettings: viewerSettings({ luaUI: LUA_UI }),
     interfaceSettings: start.config,
     luaUI: LUA_UI,
     uiOptions: {
@@ -55,9 +62,7 @@ export function workerRequest(
       probes: false, // order probes would move the player's units
     },
     placeStart: !options.autoReady,
-    workers: options.workers,
     background: options.background,
-    snapshots: options.snapshots,
     memoryCensus: options.memory,
   };
 }

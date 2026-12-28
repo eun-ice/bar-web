@@ -68,3 +68,12 @@ test("the memory may grow as far as the engine's own, on a phone less", () => {
   assert.equal(maximum({ arch: "wasm64", phone: true }), 65536n);
   assert.equal(maximum({ arch: "wasm32", phone: true }), 65536);
 });
+
+test("a start that is no longer wanted ends its download", async () => {
+  const stop = new AbortController();
+  const body = new ReadableStream({ pull: () => stop.abort() });
+  const host = hostOf(body);
+  fetchSnapshot("x", DEVICE, { fetchFn: host.fetchFn, signal: stop.signal }).catch(() => {});
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.ok(host.ended());
+});

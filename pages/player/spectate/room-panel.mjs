@@ -68,6 +68,7 @@ export function mountRoomGame(game, lobby, { thumbs, attempt, underMap = [] }) {
       minimapBox.title = pick.offered ? "Change map" : "";
     },
     refresh: (room) => refreshFacts(teams, room),
+    pictured: minimap.pictured,
   };
 }
 
@@ -86,6 +87,7 @@ export function mountSoloRoom(panel, lobby, { thumbs, underMap }) {
       key = next;
       part.draw(room);
     },
+    pictured: part.pictured,
   };
 }
 

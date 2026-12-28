@@ -48,10 +48,12 @@ function onLine(body, line) {
   });
 }
 
-// The download ends as soon as the snapshot turns out not to be usable.
+// The download ends as soon as the snapshot turns out not to be usable, or by `signal`.
 export async function fetchSnapshot(url, device, options = {}) {
-  const { fetchFn = fetch, line = createLine(), ...reading } = options;
+  const { fetchFn = fetch, line = createLine(), signal, ...reading } = options;
   const control = new AbortController();
+  if (signal?.aborted) control.abort();
+  signal?.addEventListener("abort", () => control.abort(), { signal: control.signal });
   const leave = line.enter();
   try {
     const response = await line.within(fetchFn(url, { signal: control.signal }));

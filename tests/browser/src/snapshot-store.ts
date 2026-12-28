@@ -6,17 +6,10 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { brotliCompress, constants } from "node:zlib";
 import { keyOf } from "../../../pages/player/snapshot/description.mjs";
-import { withSnapshots } from "../../../pages/player/snapshot/index-file.mjs";
+import { type SnapshotEntry, withSnapshots } from "../../../pages/player/snapshot/index-file.mjs";
 import { smallImage } from "./snapshot-layout.ts";
 
 const compress = promisify(brotliCompress);
-
-export interface SnapshotEntry {
-  key: string;
-  threads: number;
-  file: string;
-  bytes: number;
-}
 
 // .br: the servers' name for a file that is sent with Content-Encoding br.
 export const snapshotFileName = (image: Uint8Array): string =>
