@@ -125,6 +125,7 @@ const LOG_FLUSH_MS = 250;
 const PROGRESS_MS = 1000;
 const CONFIG_MS = 1000;
 const LAZY_BYTES = 1e6; // an engine file above this is not brought for a resumed game
+const BLOCKS_IN_PLAY = 8; // the read cache once the game runs: 1 MB in place of up to 64
 
 const pendingLog = [];
 let onLogLine = () => {};
@@ -939,6 +940,7 @@ async function run(asked) {
     trace?.setStep(step);
     if (step !== "start" || timings.firstFrame) return;
     timings.firstFrame = performance.now();
+    blockCache?.shrink(BLOCKS_IN_PLAY);
     fallback?.release();
     helper?.tidy(); // the store's leftovers, now that the load no longer waits on the store
   };

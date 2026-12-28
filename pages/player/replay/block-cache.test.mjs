@@ -32,6 +32,20 @@ test("a block is fetched once while it stays cached", () => {
   assert.deepEqual(fetched, [[0, 4]]);
 });
 
+test("a shrunken cache keeps the newest blocks and stays small", () => {
+  const cache = createBlockCache({ blockSize: 4 });
+  const { read, fetched } = reader(cache);
+  read(0, 10); // blocks 0, 1, 2
+  cache.shrink(1);
+  read(8, 1); // still held
+  read(0, 1); // let go of, and takes the place of block 2
+  read(8, 1);
+  assert.deepEqual(fetched.slice(3), [
+    [0, 4],
+    [8, 12],
+  ]);
+});
+
 test("the least recently used block is evicted", () => {
   const { read, fetched } = reader(createBlockCache({ blockSize: 4, maxBlocks: 2 }));
   read(0, 1); // block 0

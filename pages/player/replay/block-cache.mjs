@@ -4,6 +4,9 @@
 export function createBlockCache({ blockSize = 1 << 20, maxBlocks = 64 } = {}) {
   const blocks = new Map(); // key -> Uint8Array, in order of last use
   const stats = { hits: 0, misses: 0 };
+  let most = maxBlocks;
+
+  const dropOldest = () => blocks.delete(blocks.keys().next().value);
 
   function block(key, index, fetchBlock) {
     const id = `${key}:${index}`;
@@ -14,7 +17,7 @@ export function createBlockCache({ blockSize = 1 << 20, maxBlocks = 64 } = {}) {
     } else {
       bytes = fetchBlock(index * blockSize, (index + 1) * blockSize);
       stats.misses++;
-      if (blocks.size >= maxBlocks) blocks.delete(blocks.keys().next().value);
+      if (blocks.size >= most) dropOldest();
     }
     blocks.set(id, bytes);
     return bytes;
@@ -34,5 +37,11 @@ export function createBlockCache({ blockSize = 1 << 20, maxBlocks = 64 } = {}) {
     return Math.max(end - position, 0);
   }
 
-  return { read, stats };
+  // Holds at most `count` blocks from now on (at least one), and lets go of the oldest above that.
+  function shrink(count) {
+    most = Math.max(count, 1);
+    while (blocks.size > most) dropOldest();
+  }
+
+  return { read, shrink, stats };
 }
