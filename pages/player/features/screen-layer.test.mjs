@@ -57,3 +57,10 @@ test("nothing is drawn over the minimap", () => {
   layer.draw(() => cleared.push("painted"));
   assert.deepEqual(cleared.slice(-2), ["painted", [8, 9, 40, 20]]);
 });
+
+test("a layer of another subject is drawn again over the same frame", () => {
+  const layer = createScreenLayer({ framesDrawn: 1 }, canvas, "test");
+  const painted = [];
+  for (const subject of ["a", "a", "b"]) layer.draw(() => painted.push(subject), subject);
+  assert.deepEqual(painted, ["a", "b"]);
+});

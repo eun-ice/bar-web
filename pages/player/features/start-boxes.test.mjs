@@ -77,8 +77,9 @@ test("a paused picture is drawn again when a start is placed, and not for the sa
     return drawn;
   };
   await settled();
-  const first = drawn;
+  const [first, report] = [drawn, part.report()];
   assert.equal(await next(), first);
+  assert.equal(part.report(), report); // the very object
   answer.starts = [{ team: 0, allyTeam: 0, x: 5, z: 5, color: [1, 0, 0] }];
   assert.equal(await next(), first + 1);
   part.stop();

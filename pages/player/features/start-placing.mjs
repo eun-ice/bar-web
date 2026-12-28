@@ -168,6 +168,7 @@ function create({ viewer, canvas, root, gameData, host, footer = null, keepView 
       return hint(outsideHint(touch));
     }
     sent.placed++;
+    panel.say(""); // a hint of an earlier click outside
     gameData
       .query(`place ${Math.round(ground[0])} ${Math.round(ground[2])}`)
       .catch((e) => console.warn(`[start] place: ${e.message}`));
@@ -193,7 +194,7 @@ function create({ viewer, canvas, root, gameData, host, footer = null, keepView 
         else panel.hide();
       }
       showBox(answer);
-      if (phase) layer.draw((context) => drawStarts(context, viewer, canvas, answer));
+      if (phase) layer.draw((context) => drawStarts(context, viewer, canvas, answer), answer);
       else layer.clear();
     }
     loop = requestAnimationFrame(frame);

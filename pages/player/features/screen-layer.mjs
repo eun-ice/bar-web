@@ -38,6 +38,7 @@ export function createScreenLayer(viewer, canvas, className) {
   show(layer, false);
   let drawn = false;
   let drawnFor = null; // the viewer's frame the layer was last drawn over
+  let drawnOf = null; // and the subject
   const cost = { draws: 0, ms: 0, maxMs: 0 };
   const project = (point) =>
     screenPoint(viewer.viewProjection, point, canvas.clientWidth, canvas.clientHeight);
@@ -61,10 +62,12 @@ export function createScreenLayer(viewer, canvas, className) {
     if (place) layer.getContext("2d").clearRect(place.x, place.y, place.width, place.height);
   };
   return {
-    // Once per frame of the viewer's: over the same picture, a layer drawn again looks the same.
-    draw(paint) {
-      if (drawn && viewer.framesDrawn === drawnFor) return;
+    // Once per frame of the viewer's: over the same picture, a layer drawn again looks the same,
+    // unless it is of another `subject`.
+    draw(paint, subject = null) {
+      if (drawn && viewer.framesDrawn === drawnFor && subject === drawnOf) return;
       drawnFor = viewer.framesDrawn;
+      drawnOf = subject;
       const started = performance.now();
       paint(cleared(), project, shape);
       freeMinimap();
