@@ -5,22 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { brotliDecompressSync } from "node:zlib";
 import { copyMemory, imageParts, PAGE_BYTES } from "../../../pages/player/snapshot/image.mjs";
-import { addSnapshot, withSnapshot } from "./snapshot-store.ts";
-
-const entry = (key: string, file: string) => ({ key, threads: 4, file, bytes: 1 });
-
-test("a snapshot takes the place of an older one of the same game", () => {
-  const index = { format: 1, snapshots: [entry("a", "old"), entry("b", "other")] };
-  assert.deepEqual(withSnapshot(index, entry("a", "new")).snapshots, [
-    entry("b", "other"),
-    entry("a", "new"),
-  ]);
-});
-
-test("a missing index and one of another format begin anew", () => {
-  for (const index of [null, { format: 0, snapshots: [entry("b", "other")] }])
-    assert.deepEqual(withSnapshot(index, entry("a", "new")).snapshots, [entry("a", "new")]);
-});
+import { addSnapshot } from "./snapshot-store.ts";
 
 test("an image is compressed into the folder and listed", async () => {
   const dir = mkdtempSync(join(tmpdir(), "snapshots-"));

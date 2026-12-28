@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { describeGame, keyOf, sameGame } from "./description.mjs";
-import { findSnapshot, INDEX_FORMAT, indexUrl, readIndex, snapshotsOf } from "./index-file.mjs";
+import {
+  findSnapshot,
+  INDEX_FORMAT,
+  indexUrl,
+  readIndex,
+  snapshotsOf,
+  withSnapshots,
+} from "./index-file.mjs";
 
 const GAME = {
   engine: { package: "abc", arch: "wasm32" },
@@ -84,4 +91,19 @@ test("a description stays as it was made when the engine's argument list changes
   const description = await described({ args });
   args.unshift("./this.program");
   assert.deepEqual(description.args, ["--only-local"]);
+});
+
+const entry = (key, file) => ({ key, threads: 4, file, bytes: 1 });
+
+test("a snapshot takes the place of an older one of the same game", () => {
+  const index = { format: INDEX_FORMAT, snapshots: [entry("a", "old"), entry("b", "other")] };
+  assert.deepEqual(withSnapshots(index, [entry("a", "new")]).snapshots, [
+    entry("b", "other"),
+    entry("a", "new"),
+  ]);
+});
+
+test("a missing index and one of another format begin anew", () => {
+  for (const index of [null, { format: 0, snapshots: [entry("b", "other")] }])
+    assert.deepEqual(withSnapshots(index, [entry("a", "new")]).snapshots, [entry("a", "new")]);
 });

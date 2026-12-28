@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { brotliCompress, constants } from "node:zlib";
 import { keyOf } from "../../../pages/player/snapshot/description.mjs";
-import { INDEX_FORMAT, snapshotsOf } from "../../../pages/player/snapshot/index-file.mjs";
+import { withSnapshots } from "../../../pages/player/snapshot/index-file.mjs";
 import { smallImage } from "./snapshot-layout.ts";
 
 const compress = promisify(brotliCompress);
@@ -16,17 +16,6 @@ export interface SnapshotEntry {
   threads: number;
   file: string;
   bytes: number;
-}
-
-export interface SnapshotIndex {
-  format: number;
-  snapshots: SnapshotEntry[];
-}
-
-// The index with this snapshot, in place of an older one of the same game.
-export function withSnapshot(index: unknown, entry: SnapshotEntry): SnapshotIndex {
-  const others = (snapshotsOf(index) as SnapshotEntry[]).filter((s) => s.key !== entry.key);
-  return { format: INDEX_FORMAT, snapshots: [...others, entry] };
 }
 
 // .br: the servers' name for a file that is sent with Content-Encoding br.
@@ -59,7 +48,7 @@ export async function addSnapshot(
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, file), packed);
   const indexPath = join(folder, "index.json");
-  const index = withSnapshot(readIndexFile(indexPath), entry);
+  const index = withSnapshots(readIndexFile(indexPath), [entry]);
   writeFileSync(indexPath, `${JSON.stringify(index, null, 1)}\n`);
   return entry;
 }

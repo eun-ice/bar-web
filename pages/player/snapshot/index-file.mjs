@@ -7,13 +7,26 @@ import { keyOf } from "./description.mjs";
 
 export const INDEX_FORMAT = 1;
 
+export const SNAPSHOT_FOLDER = "snapshots";
+
+// The list's path in the content folder.
+export const indexPath = (enginePackage) =>
+  `${SNAPSHOT_FOLDER}/${encodeURIComponent(enginePackage)}/index.json`;
+
 export const indexUrl = (contentBase, enginePackage) =>
-  `${contentBase.replace(/\/$/, "")}/snapshots/${encodeURIComponent(enginePackage)}/index.json`;
+  `${contentBase.replace(/\/$/, "")}/${indexPath(enginePackage)}`;
 
 // The snapshots of an index's JSON; none for one this page cannot read.
 export function snapshotsOf(index) {
   if (index?.format !== INDEX_FORMAT || !Array.isArray(index.snapshots)) return [];
   return index.snapshots;
+}
+
+// The index with `entries`, each in place of an older snapshot of the same game.
+export function withSnapshots(index, entries) {
+  const keys = new Set(entries.map(({ key }) => key));
+  const others = snapshotsOf(index).filter(({ key }) => !keys.has(key));
+  return { format: INDEX_FORMAT, snapshots: [...others, ...entries] };
 }
 
 const INDEX_MS = 5000; // the load would wait longer than the snapshot is worth
