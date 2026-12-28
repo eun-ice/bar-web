@@ -243,6 +243,109 @@ index 0000000000000000000000000000000000000000..31b2bd6f2fe477f35c9cf59d8fee2017
 +}
 +
 +#endif
+diff --git a/rts/Lua/LuaHandleSynced.cpp b/rts/Lua/LuaHandleSynced.cpp
+index 709b40367c7f8c4cfd7859d7d63947473d8cf11b..7d1f827da4f6795284af15200a6e0f0e6f7895cd 100644
+--- a/rts/Lua/LuaHandleSynced.cpp
++++ b/rts/Lua/LuaHandleSynced.cpp
+@@ -526,7 +526,9 @@ bool CSyncedLuaHandle::Init(std::string code, const std::string& file)
+ 	}
+ 
+ 	lua_settop(L, 0);
++	#ifndef HEADLESS
+ 	creg::AutoRegisterCFunctions(GetName(), L);
++	#endif
+ 
+ 	if (!LoadCode(L, std::move(code), file)) {
+ 		KillLua();
+diff --git a/rts/Map/CMakeLists.txt b/rts/Map/CMakeLists.txt
+index b3f4d929c6cce17e85af59a78daa3b7beb976a1b..5b82f69f58fc00abfca2204700edd3c752854253 100644
+--- a/rts/Map/CMakeLists.txt
++++ b/rts/Map/CMakeLists.txt
+@@ -11,6 +11,7 @@ set(sources_engine_Map
+ 		"${CMAKE_CURRENT_SOURCE_DIR}/MapParser.cpp"
+ 		"${CMAKE_CURRENT_SOURCE_DIR}/MetalMap.cpp"
+ 		"${CMAKE_CURRENT_SOURCE_DIR}/ReadMap.cpp"
++		"${CMAKE_CURRENT_SOURCE_DIR}/ReadMapDerived.cpp"
+ 		"${CMAKE_CURRENT_SOURCE_DIR}/Generation/BlankMapGenerator.cpp"
+ 		"${CMAKE_CURRENT_SOURCE_DIR}/SMF/SMFGroundDrawer.cpp"
+ 		"${CMAKE_CURRENT_SOURCE_DIR}/SMF/SMFGroundTextures.cpp"
+diff --git a/rts/Map/ReadMap.h b/rts/Map/ReadMap.h
+index a84fe2c50a1a2b9b6e6a27c236c259f519cb2e1c..6be220dedd707bdb2be7e1f69ba99bf1c280723a 100644
+--- a/rts/Map/ReadMap.h
++++ b/rts/Map/ReadMap.h
+@@ -4,6 +4,8 @@
+ #define READ_MAP_H
+ 
+ #include <array>
++#include <cstdint>
++#include <span>
+ #include <vector>
+ 
+ #include "MapTexture.h"
+@@ -227,6 +229,10 @@ public:
+ 
+ 	virtual int2 GetPatch(int hmx, int hmz) const = 0;
+ 	virtual const float3& GetUnsyncedHeightInfo(int patchX, int patchZ) const = 0;
++
++	/// what follows from the synced corner heights, for a snapshot to leave out
++	std::vector<std::span<std::uint8_t>> DerivedArrays();
++	void Derive();
+ private:
+ 	void InitHeightBounds();
+ 	void LoadOriginalHeightMapAndChecksum();
+diff --git a/rts/Map/ReadMapDerived.cpp b/rts/Map/ReadMapDerived.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..8cba57573ed2388b56c47c65def2cc3cc86c32a5
+--- /dev/null
++++ b/rts/Map/ReadMapDerived.cpp
+@@ -0,0 +1,47 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++// What a loaded map keeps beside its synced corner heights and could make again from them: copies,
++// coarser heights, normals and slopes, about ten times the heights' size.
++
++#include "MapDimensions.h"
++#include "ReadMap.h"
++#include "System/Rectangle.h"
++
++namespace {
++
++template<typename T> std::span<std::uint8_t> BytesOf(std::vector<T>& array)
++{
++	return {reinterpret_cast<std::uint8_t*>(array.data()), array.size() * sizeof(T)};
++}
++
++}
++
++std::vector<std::span<std::uint8_t>> CReadMap::DerivedArrays()
++{
++	std::vector<std::span<std::uint8_t>> arrays = {
++		BytesOf(*heightMapUnsyncedPtr), BytesOf(mapFileHeightMap), BytesOf(originalHeightMap),
++		BytesOf(centerHeightMap), BytesOf(maxHeightMap),
++		BytesOf(faceNormalsSynced), BytesOf(faceNormalsUnsynced),
++		BytesOf(centerNormalsSynced), BytesOf(centerNormalsUnsynced), BytesOf(centerNormals2D),
++		BytesOf(slopeMap),
++	};
++	for (std::vector<float>& heights: mipCenterHeightMaps)
++		arrays.push_back(BytesOf(heights));
++
++	return arrays;
++}
++
++void CReadMap::Derive()
++{
++	const std::vector<float>& heights = *heightMapSyncedPtr;
++	const SRectangle all = {0, 0, mapDims.mapxm1, mapDims.mapym1};
++
++	*heightMapUnsyncedPtr = heights;
++	mapFileHeightMap = heights;
++	originalHeightMap = heights;
++
++	UpdateCenterHeightmap(all, true);
++	UpdateMipHeightmaps(all, true);
++	UpdateFaceNormals(all, true);
++	UpdateSlopemap(all, true);
++}
 diff --git a/rts/Map/SMF/NullMeshDrawer.h b/rts/Map/SMF/NullMeshDrawer.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..623b736f264f69ed34f7072186eff99fbee93532
@@ -344,6 +447,104 @@ index 633ceb0f31a70d840445fdca1f0996dddd04564d..bfe7f100fa17e6b4d4e4f4f088dfb5cb
  
  	constexpr int TILE_MIP_OFFSET[] = {0, 512, 512+128, 512+128+32};
  	constexpr int BLOCK_SIZE = 32;
+diff --git a/rts/Map/SMF/SMFMapFile.cpp b/rts/Map/SMF/SMFMapFile.cpp
+index e26120b6ab280efb303b10e6af25c9d9d2085c79..63d1a423a23ebe177d6f22b887e02b733b81dc61 100644
+--- a/rts/Map/SMF/SMFMapFile.cpp
++++ b/rts/Map/SMF/SMFMapFile.cpp
+@@ -39,6 +39,7 @@ void CSMFMapFile::Open(const std::string& mapFileName)
+ 	memset( featureTypes , 0, sizeof(featureTypes ));
+ 
+ 	ifs.Open(mapFileName);
++	fileName = mapFileName;
+ 
+ 	if (!ifs.FileExists()) {
+ 		snprintf(buf, sizeof(buf), fmts[0], __func__, mapFileName.c_str());
+@@ -67,6 +68,16 @@ void CSMFMapFile::Close()
+ }
+ 
+ 
++void CSMFMapFile::ReadAgain()
++{
++	CFileHandler file(fileName);
++	std::vector<std::uint8_t>& buffer = ifs.GetBuffer();
++
++	if (file.GetBuffer().size() == buffer.size())
++		memcpy(buffer.data(), file.GetBuffer().data(), buffer.size());
++}
++
++
+ void CSMFMapFile::ReadMinimap(void* data)
+ {
+ 	RECOIL_DETAILED_TRACY_ZONE;
+diff --git a/rts/Map/SMF/SMFMapFile.h b/rts/Map/SMF/SMFMapFile.h
+index bdea21efd6a27dfbbde5107ba752481264f95467..b684f5cc9c13badb93cfb6272b188b6b4fb9a65a 100644
+--- a/rts/Map/SMF/SMFMapFile.h
++++ b/rts/Map/SMF/SMFMapFile.h
+@@ -21,6 +21,8 @@ public:
+ 
+ 	void Open(const std::string& mapFileName);
+ 	void Close();
++	/// fills the buffer of an open file again, in its place
++	void ReadAgain();
+ 
+ 	void ReadMinimap(void* data);
+ 	/// @return mip size
+@@ -55,6 +57,7 @@ private:
+ 	void ReadMapFeatureStruct(MapFeatureStruct& head, CFileHandler& file);
+ 
+ 	CFileHandler ifs;
++	std::string fileName;
+ 
+ 	SMFHeader header;
+ 	MapFeatureHeader featureHeader;
+diff --git a/rts/Map/SMF/SMFReadMap.cpp b/rts/Map/SMF/SMFReadMap.cpp
+index 436e7e27944e05a2895a004b8d2d70abd0ad7a72..e3277ace5b1f741b0c22354423e318fe327edb55 100644
+--- a/rts/Map/SMF/SMFReadMap.cpp
++++ b/rts/Map/SMF/SMFReadMap.cpp
+@@ -158,6 +158,21 @@ void CSMFReadMap::LoadHeightMap()
+ }
+ 
+ 
++std::span<std::uint8_t> CSMFReadMap::SyncedHeights()
++{
++	return {reinterpret_cast<std::uint8_t*>(cornerHeightMapSynced.data()), cornerHeightMapSynced.size() * sizeof(float)};
++}
++
++void CSMFReadMap::ReadSyncedHeights()
++{
++	const SMFHeader& header = mapFile.GetHeader();
++	const float minHgt = mapInfo->smf.minHeightOverride ? mapInfo->smf.minHeight : header.minHeight;
++	const float maxHgt = mapInfo->smf.maxHeightOverride ? mapInfo->smf.maxHeight : header.maxHeight;
++
++	mapFile.ReadHeightmap(cornerHeightMapSynced.data(), nullptr, minHgt, (maxHgt - minHgt) / 65536.0f);
++}
++
++
+ void CSMFReadMap::LoadMinimap()
+ {
+ 	RECOIL_DETAILED_TRACY_ZONE;
+diff --git a/rts/Map/SMF/SMFReadMap.h b/rts/Map/SMF/SMFReadMap.h
+index a241394c9d650d81d13f57488e78b00df2f86325..e0a10f209b13ad12532b6e4708586463c41e535a 100644
+--- a/rts/Map/SMF/SMFReadMap.h
++++ b/rts/Map/SMF/SMFReadMap.h
+@@ -4,6 +4,7 @@
+ 
+ #include <array>
+ #include <memory>
++#include <span>
+ 
+ #include "SMFMapFile.h"
+ #include "Map/ReadMap.h"
+@@ -29,6 +30,9 @@ public:
+ 	void SunChanged() override;
+ 
+ public:
++	/// for a snapshot, which leaves out the heights: they are in the map's file
++	std::span<std::uint8_t> SyncedHeights();
++	void ReadSyncedHeights();
+ 
+ 	CSMFReadMap(const std::string& mapName);
+ 	// note: textures are auto-deleted
 diff --git a/rts/Net/GameServer.cpp b/rts/Net/GameServer.cpp
 index 56ebe8b8403c72800ffbdcc2f773aba7fb7d2a6c..dfd470fe83f15e1f4bde60511737bcde36498d49 100644
 --- a/rts/Net/GameServer.cpp
@@ -965,6 +1166,18 @@ index a5dab62f45720b420b607aedb4c04d1fcfb7532d..fd0cd2ebef4a0f7b3e4c2c3960fd5667
  
  		for (const auto& texName : memTex.names) {
  			atlasAllocator->AddEntry(texName, int2(memTex.xsize, memTex.ysize));
+diff --git a/rts/Sim/CMakeLists.txt b/rts/Sim/CMakeLists.txt
+index 17bb25500a0c2e120a71430669e79561e138a5d0..1f1b9a5565b25a5a9922918c37245e3fccc9f6fc 100644
+--- a/rts/Sim/CMakeLists.txt
++++ b/rts/Sim/CMakeLists.txt
+@@ -61,6 +61,7 @@ add_library(engineSim STATIC
+ 		"${CMAKE_CURRENT_SOURCE_DIR}/Objects/SolidObjectDef.cpp"
+ 		"${CMAKE_CURRENT_SOURCE_DIR}/Objects/WorldObject.cpp"
+ 		"${CMAKE_CURRENT_SOURCE_DIR}/Path/QTPFS/Node.cpp"
++		"${CMAKE_CURRENT_SOURCE_DIR}/Path/QTPFS/NetPoints.cpp"
+ 		"${CMAKE_CURRENT_SOURCE_DIR}/Path/QTPFS/NodeLayer.cpp"
+ 		"${CMAKE_CURRENT_SOURCE_DIR}/Path/QTPFS/PathCache.cpp"
+ 		"${CMAKE_CURRENT_SOURCE_DIR}/Path/QTPFS/PathSearch.cpp"
 diff --git a/rts/Sim/Misc/LosMap.cpp b/rts/Sim/Misc/LosMap.cpp
 index 57cc5d56d9613922d0475e55d398dba07765ac81..be7de2a2c1c7f74f5cd6263474ef1e96e6a8ea3b 100644
 --- a/rts/Sim/Misc/LosMap.cpp
@@ -991,6 +1204,75 @@ index 57cc5d56d9613922d0475e55d398dba07765ac81..be7de2a2c1c7f74f5cd6263474ef1e96
  
  	if (losSize == 0)
  		return;
+diff --git a/rts/Sim/Path/QTPFS/NetPoints.cpp b/rts/Sim/Path/QTPFS/NetPoints.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..378a089ba0d288e8f46b58858b0028dc47c3aef8
+--- /dev/null
++++ b/rts/Sim/Path/QTPFS/NetPoints.cpp
+@@ -0,0 +1,41 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++// The points at which a way crosses from a node to its neighbours follow from the nodes' bounds
++// (QTNode::UpdateNeighborCache). A snapshot leaves them out.
++
++#include "Node.h"
++#include "NodeLayer.h"
++#include "PathManager.h"
++#include "System/Threading/ThreadPool.h"
++
++void QTPFS::QTNode::AddNetPoints(std::vector<std::span<std::uint8_t>>& areas)
++{
++	for (NeighbourPoints& neighbour: neighbours)
++		areas.emplace_back(reinterpret_cast<std::uint8_t*>(neighbour.netpoints.data()), sizeof(neighbour.netpoints));
++}
++
++void QTPFS::QTNode::DeriveNetPoints(const NodeLayer& nodeLayer)
++{
++	for (NeighbourPoints& neighbour: neighbours) {
++		const INode* node = nodeLayer.GetPoolNode(neighbour.nodeId);
++
++		for (unsigned int i = 0; i < neighbour.netpoints.size(); i++)
++			neighbour.netpoints[i] = GetNeighborEdgeTransitionPoint(node, {}, QTPFS_NETPOINT_EDGE_SPACING_SCALE * (i + 1));
++	}
++}
++
++std::vector<std::span<std::uint8_t>> QTPFS::PathManager::NetPoints()
++{
++	std::vector<std::span<std::uint8_t>> areas;
++	for (NodeLayer& nodeLayer: nodeLayers)
++		nodeLayer.ForEachNode([&areas](INode& node) { node.AddNetPoints(areas); });
++
++	return areas;
++}
++
++void QTPFS::PathManager::DeriveNetPoints()
++{
++	for_mt(0, nodeLayers.size(), [this](const int i) {
++		nodeLayers[i].ForEachNode([this, i](INode& node) { node.DeriveNetPoints(nodeLayers[i]); });
++	});
++}
+diff --git a/rts/Sim/Path/QTPFS/Node.h b/rts/Sim/Path/QTPFS/Node.h
+index 7cab7b1a1dcb81fa059956892c40db83536b39ff..bb6b1e9b35e9ce74eb782d1bd29c66b9d5fb8b4e 100644
+--- a/rts/Sim/Path/QTPFS/Node.h
++++ b/rts/Sim/Path/QTPFS/Node.h
+@@ -6,6 +6,7 @@
+ #include <array>
+ #include <cinttypes>
+ #include <limits>
++#include <span>
+ #include <variant>
+ #include <vector>
+ #include <nowide/fstream.hpp>
+@@ -138,6 +139,9 @@ namespace QTPFS {
+ 			return neighbours;
+ 		}
+ 
++		void AddNetPoints(std::vector<std::span<std::uint8_t>>& areas);
++		void DeriveNetPoints(const NodeLayer& nodeLayer);
++
+ 		void DeactivateNode() { _xmin = std::numeric_limits<decltype(_xmin)>::max(); }
+ 		bool NodeDeactivated() const { return (_xmin == std::numeric_limits<decltype(_xmin)>::max()); }
+ 
 diff --git a/rts/Sim/Path/QTPFS/NodeLayer.cpp b/rts/Sim/Path/QTPFS/NodeLayer.cpp
 index e64ec1172bb1e8515b791e49bc9effad5ab99670..ea89f56f6d79ae67eedaeab93472aca8b5fad940 100644
 --- a/rts/Sim/Path/QTPFS/NodeLayer.cpp
@@ -1010,10 +1292,18 @@ index e64ec1172bb1e8515b791e49bc9effad5ab99670..ea89f56f6d79ae67eedaeab93472aca8
  
  	curSpeedMods.resize(QTPFS_MAX_NODE_SIZE*QTPFS_MAX_NODE_SIZE,  0);
 diff --git a/rts/Sim/Path/QTPFS/NodeLayer.h b/rts/Sim/Path/QTPFS/NodeLayer.h
-index b05b0d0524b0451187d02992e04b9bf5a8b3756f..45b05475ad727c3961218b8fedcf18ac84550904 100644
+index b05b0d0524b0451187d02992e04b9bf5a8b3756f..b920d6b7ffcdc4cbd2e38ad52135a9dbdecb339b 100644
 --- a/rts/Sim/Path/QTPFS/NodeLayer.h
 +++ b/rts/Sim/Path/QTPFS/NodeLayer.h
-@@ -149,14 +149,21 @@ namespace QTPFS {
+@@ -146,17 +146,29 @@ namespace QTPFS {
+ 		const INode* GetPoolNode(unsigned int i) const { return &poolNodes[i / POOL_CHUNK_SIZE][i % POOL_CHUNK_SIZE]; }
+ 		      INode* GetPoolNode(unsigned int i)       { return &poolNodes[i / POOL_CHUNK_SIZE][i % POOL_CHUNK_SIZE]; }
+ 
++		template<typename F> void ForEachNode(F&& visit) {
++			for (unsigned int i = 0; i < numUsedNodeIndcs; i++)
++				visit(*GetPoolNode(i));
++		}
++
  		unsigned int AllocPoolNode(const INode* parent, unsigned int nn,  unsigned int x1, unsigned int z1, unsigned int x2, unsigned int z2) {
  			unsigned int idx = -1u;
  
@@ -1038,7 +1328,7 @@ index b05b0d0524b0451187d02992e04b9bf5a8b3756f..45b05475ad727c3961218b8fedcf18ac
  
  			if (idx >= maxNodesAlloced) { maxNodesAlloced = idx + 1; }
  
-@@ -169,7 +176,7 @@ namespace QTPFS {
+@@ -169,7 +181,7 @@ namespace QTPFS {
  
  		void FreePoolNode(unsigned int nodeIndex) {
  			//LOG("%s: [%p] free'ed id=%d", __func__, &poolNodes, nodeIndex);
@@ -1047,7 +1337,7 @@ index b05b0d0524b0451187d02992e04b9bf5a8b3756f..45b05475ad727c3961218b8fedcf18ac
  			auto* curNode = GetPoolNode(nodeIndex);
  			curNode->DeactivateNode();
  		}
-@@ -221,7 +228,7 @@ namespace QTPFS {
+@@ -221,7 +233,7 @@ namespace QTPFS {
  				}
  			}
  
@@ -1056,7 +1346,7 @@ index b05b0d0524b0451187d02992e04b9bf5a8b3756f..45b05475ad727c3961218b8fedcf18ac
  			return memFootPrint;
  		}
  
-@@ -237,7 +244,7 @@ namespace QTPFS {
+@@ -237,7 +249,7 @@ namespace QTPFS {
  		}
  
  		int GetNodeCount() const {
@@ -1065,7 +1355,7 @@ index b05b0d0524b0451187d02992e04b9bf5a8b3756f..45b05475ad727c3961218b8fedcf18ac
  		}
  
  		int GetNodelayer() const {
-@@ -259,8 +266,11 @@ namespace QTPFS {
+@@ -259,8 +271,11 @@ namespace QTPFS {
  			     + (x / NODE_CACHE_SECTOR_STRIDE);
  		}
  
@@ -1079,6 +1369,29 @@ index b05b0d0524b0451187d02992e04b9bf5a8b3756f..45b05475ad727c3961218b8fedcf18ac
  
  		std::vector<INode*> selectedNodes;
  		std::vector<INode*> openNodes;
+diff --git a/rts/Sim/Path/QTPFS/PathManager.h b/rts/Sim/Path/QTPFS/PathManager.h
+index c94d4e44435badcec7393c911ef91815001d272f..b14c0fdbda4046d05b64a0d4b53853ba2b9504bc 100644
+--- a/rts/Sim/Path/QTPFS/PathManager.h
++++ b/rts/Sim/Path/QTPFS/PathManager.h
+@@ -3,6 +3,7 @@
+ #ifndef QTPFS_PATHMANAGER_HDR
+ #define QTPFS_PATHMANAGER_HDR
+ 
++#include <span>
+ #include <vector>
+ 
+ #include "Sim/Misc/ModInfo.h"
+@@ -101,6 +102,10 @@ namespace QTPFS {
+ 
+ 		const spring::unordered_map<unsigned int, PathSearchTrace::Execution*>& GetPathTraces() const { return pathTraces; }
+ 
++		/// where the ways between neighbouring nodes cross their edges, for a snapshot to leave out
++		std::vector<std::span<std::uint8_t>> NetPoints();
++		void DeriveNetPoints();
++
+ 		void RemovePathFromShared(QTPFS::entity entity);
+ 		void RemovePathFromPartialShared(QTPFS::entity entity);
+ 
 diff --git a/rts/Sim/Path/QTPFS/PathThreads.h b/rts/Sim/Path/QTPFS/PathThreads.h
 index fd0467538e647a1bb23b2554a04622cf3b210989..e771450781d107048cd62b91f54490da2725697c 100644
 --- a/rts/Sim/Path/QTPFS/PathThreads.h
@@ -1124,6 +1437,134 @@ index fd0467538e647a1bb23b2554a04622cf3b210989..e771450781d107048cd62b91f54490da
              }
              tmpNodesStore.reserve(tmpNodeStoreInitialReserve);
              ResetQueue();
+diff --git a/rts/System/FileSystem/Archives/PoolArchive.cpp b/rts/System/FileSystem/Archives/PoolArchive.cpp
+index 921f2aecfde4aabab2d99463bb3c79260d0bf700..0c5862db534a1cbea477e1241e52eb06c09aebd3 100644
+--- a/rts/System/FileSystem/Archives/PoolArchive.cpp
++++ b/rts/System/FileSystem/Archives/PoolArchive.cpp
+@@ -101,6 +101,38 @@ CPoolArchive::CPoolArchive(const std::string& name)
+ 	gzclose(in);
+ }
+ 
++std::vector<std::span<std::uint8_t>> CPoolArchive::Sums()
++{
++	std::vector<std::span<std::uint8_t>> sums;
++	sums.reserve(files.size() * 2);
++
++	for (FileData& f: files) {
++		sums.emplace_back(f.md5sum);
++		sums.emplace_back(reinterpret_cast<std::uint8_t*>(&f.crc32), sizeof(f.crc32));
++	}
++	return sums;
++}
++
++void CPoolArchive::ReadSums()
++{
++	constexpr int SUMS_SIZE = 16 + 4 + 4; // md5sum, crc32, size
++	std::uint8_t entry[255 + SUMS_SIZE];
++	std::uint8_t length;
++
++	gzFile in = gzopen(GetArchiveFile().c_str(), "rb");
++	if (in == nullptr)
++		throw content_error("[" + std::string(__func__) + "] could not open " + GetArchiveFile());
++
++	for (FileData& f: files) {
++		if (!gz_really_read(in, &length, 1) || !gz_really_read(in, entry, length + SUMS_SIZE))
++			break;
++
++		std::memcpy(f.md5sum.data(), entry + length, f.md5sum.size());
++		f.crc32 = parse_uint32(entry + length + f.md5sum.size());
++	}
++	gzclose(in);
++}
++
+ CPoolArchive::~CPoolArchive()
+ {
+ 	const std::string& archiveFile = GetArchiveFile();
+diff --git a/rts/System/FileSystem/Archives/PoolArchive.h b/rts/System/FileSystem/Archives/PoolArchive.h
+index ffed70b1241b15ddd53863aea2a9064801d114c3..60f83e718a01527710f96803aac0c12562237c32 100644
+--- a/rts/System/FileSystem/Archives/PoolArchive.h
++++ b/rts/System/FileSystem/Archives/PoolArchive.h
+@@ -6,6 +6,8 @@
+ #include <zlib.h>
+ #include <cstring>
+ #include <cassert>
++#include <span>
++#include <vector>
+ 
+ #include "IArchiveFactory.h"
+ #include "BufferedArchive.h"
+@@ -88,6 +90,9 @@ public:
+ 	int32_t FileSize(uint32_t fid) const override;
+ 	SFileInfo FileInfo(uint32_t fid) const override;
+ 	bool CalcHash(uint32_t fid, sha512::raw_digest& hash, std::vector<std::uint8_t>& fb) override;
++	/// the checksums of the files, for a snapshot to leave out: ReadSums reads them again
++	std::vector<std::span<std::uint8_t>> Sums();
++	void ReadSums();
+ 	static std::string GetPoolRootDirectory(const std::string& sdpName);
+ 	static std::string GetPoolFileName(const std::array<uint8_t, 16>& md5Sum);
+ 	static std::string GetPoolFilePath(const std::string& poolRootDir, const std::string& poolFile);
+diff --git a/rts/System/FileSystem/Archives/SevenZipArchive.cpp b/rts/System/FileSystem/Archives/SevenZipArchive.cpp
+index d59947700671a87d0901c6a1a61e04ac159f54d0..7ec693f904f26815ec670f75ac7bfbef32999320 100644
+--- a/rts/System/FileSystem/Archives/SevenZipArchive.cpp
++++ b/rts/System/FileSystem/Archives/SevenZipArchive.cpp
+@@ -172,6 +172,24 @@ CSevenZipArchive::CSevenZipArchive(const std::string& name)
+ }
+ 
+ 
++void CSevenZipArchive::ForgetUnpacked()
++{
++	for (auto& data: perThreadData) {
++		if (!data)
++			continue;
++
++		IAlloc_Free(&allocImp, data->outBuffer);
++		data->outBuffer = nullptr;
++		data->outBufferSize = 0;
++		data->blockIndex = 0xFFFFFFFF;
++
++		// what was read ahead; each read from the archive seeks first
++		memset(data->lookStream.buf, 0, data->lookStream.bufSize);
++		data->lookStream.pos = 0;
++		data->lookStream.size = 0;
++	}
++}
++
+ CSevenZipArchive::~CSevenZipArchive()
+ {
+ 	std::scoped_lock lck(archiveLock); //not needed?
+diff --git a/rts/System/FileSystem/Archives/SevenZipArchive.h b/rts/System/FileSystem/Archives/SevenZipArchive.h
+index b346e6b1f13edaff01b117cb7b3badec124d8b86..e55af3f200b34fb8d95042cbb3e605fe8a840630 100644
+--- a/rts/System/FileSystem/Archives/SevenZipArchive.h
++++ b/rts/System/FileSystem/Archives/SevenZipArchive.h
+@@ -38,6 +38,9 @@ public:
+ 	CSevenZipArchive(const std::string& name);
+ 	virtual ~CSevenZipArchive();
+ 
++	/// the block of files unpacked last is kept for the next read from it
++	void ForgetUnpacked();
++
+ 	int GetType() const override { return ARCHIVE_TYPE_SD7; }
+ 
+ 	bool IsOpen() override { return isOpen.any(); }
+diff --git a/rts/System/FileSystem/VFSHandler.h b/rts/System/FileSystem/VFSHandler.h
+index 56252a426a9736d3f326ee58e6f7f6d4d816e01f..3b66f10f93316e228bae1da5fab06d79c51854f4 100644
+--- a/rts/System/FileSystem/VFSHandler.h
++++ b/rts/System/FileSystem/VFSHandler.h
+@@ -96,6 +96,14 @@ public:
+ 	 */
+ 	std::vector<std::string> GetAllArchiveNames() const;
+ 
++	template<typename F> void ForEachArchive(F&& visit)
++	{
++		for (auto& section: archives) {
++			for (auto& [name, archive]: section)
++				visit(archive);
++		}
++	}
++
+ 	/**
+ 	 * Reads the contents of a file from within the VFS.
+ 	 * @param filePath raw file path, for example "maps/myMap.smf",
 diff --git a/rts/System/Main.cpp b/rts/System/Main.cpp
 index 0ef31d883b96deacb0f84a353e16bb983090583c..233bb4fc67a5747a5e2a41ec62e83a0432be546b 100644
 --- a/rts/System/Main.cpp
@@ -1153,12 +1594,205 @@ index 7cc5be1abd0837094a974195f13a04e6852a421f..bb2341765db3f075a98b442bd06e02fe
  	static spring_time fromNanoSecs (int64_t ns) { return spring_time_native(spring_clock::FromNanoSecs( ns)); }
  	static spring_time fromMicroSecs(int64_t us) { return spring_time_native(spring_clock::FromMicroSecs(us)); }
  	static spring_time fromMilliSecs(int64_t ms) { return spring_time_native(spring_clock::FromMilliSecs(ms)); }
+diff --git a/rts/System/Platform/Wasm/CleanMemory.c b/rts/System/Platform/Wasm/CleanMemory.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..a77f1f032675c9d330d8cfbe74edbd76c7b04a84
+--- /dev/null
++++ b/rts/System/Platform/Wasm/CleanMemory.c
+@@ -0,0 +1,66 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++#include "CleanMemory.h"
++
++#include <malloc.h>
++#include <stdbool.h>
++#include <stdlib.h>
++#include <string.h>
++
++// The linker sends every call of the functions named in RecoilWasm.cmake
++// (RECOIL_WASM_FREEING_FUNCTIONS) to the __wrap_ ones here (wasm-ld --wrap).
++
++static bool keepClean = false; // changes only while a single thread runs
++
++void recoil_memory_keep_clean(int on) { keepClean = (on != 0); }
++
++extern void __real_free(void* block);
++extern void* __real_realloc(void* block, size_t size);
++
++static void clear(void* block)
++{
++	if (block != NULL)
++		memset(block, 0, malloc_usable_size(block));
++}
++
++static void clearAndFree(void* block)
++{
++	if (keepClean)
++		clear(block);
++
++	__real_free(block);
++}
++
++// The allocator's own would free the old block without clearing it.
++static void* moveBlock(void* block, size_t size)
++{
++	void* moved = malloc(size);
++	if (moved == NULL)
++		return NULL;
++
++	const size_t held = malloc_usable_size(block);
++
++	memcpy(moved, block, (held < size)? held: size);
++	clearAndFree(block);
++	return moved;
++}
++
++void __wrap_free(void* block) { clearAndFree(block); }
++
++void* __wrap_realloc(void* block, size_t size)
++{
++	if (!keepClean || block == NULL || size == 0)
++		return __real_realloc(block, size);
++
++	return moveBlock(block, size);
++}
++
++// C++'s delete, each with an optional size and alignment, which the allocator does not need.
++void __wrap__ZdlPvm(void* block, size_t size) { clearAndFree(block); }
++void __wrap__ZdaPvm(void* block, size_t size) { clearAndFree(block); }
++void __wrap__ZdlPvmSt11align_val_t(void* block, size_t size, size_t align) { clearAndFree(block); }
++void __wrap__ZdaPvmSt11align_val_t(void* block, size_t size, size_t align) { clearAndFree(block); }
++void __wrap__ZdlPv(void* block) { clearAndFree(block); }
++void __wrap__ZdaPv(void* block) { clearAndFree(block); }
++void __wrap__ZdlPvSt11align_val_t(void* block, size_t align) { clearAndFree(block); }
++void __wrap__ZdaPvSt11align_val_t(void* block, size_t align) { clearAndFree(block); }
+diff --git a/rts/System/Platform/Wasm/CleanMemory.h b/rts/System/Platform/Wasm/CleanMemory.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..b940b761a7be9d38e17a8bf2bdbdf42598d08160
+--- /dev/null
++++ b/rts/System/Platform/Wasm/CleanMemory.h
+@@ -0,0 +1,18 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++#ifndef CLEAN_MEMORY_H
++#define CLEAN_MEMORY_H
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++// While it is on, memory is cleared as it is freed. What was never written since is then zero, in
++// free blocks as in those handed out again: a snapshot carries nothing of what loading left behind.
++void recoil_memory_keep_clean(int on);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif
+diff --git a/rts/System/Platform/Wasm/LeftOut.h b/rts/System/Platform/Wasm/LeftOut.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..4692382fefd9877bf6bb960ddcf15ccb2046fa74
+--- /dev/null
++++ b/rts/System/Platform/Wasm/LeftOut.h
+@@ -0,0 +1,91 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++#ifndef LEFT_OUT_H
++#define LEFT_OUT_H
++
++#include <cstddef>
++#include <cstdint>
++#include <cstring>
++#include <functional>
++#include <span>
++#include <utility>
++#include <vector>
++
++// Memory that a snapshot leaves out since the engine can make it again from what is in it, or from
++// files that a start reads anyway. It keeps its place, cleared, until BringBack.
++class LeftOut {
++public:
++	using Bytes = std::span<std::uint8_t>;
++
++	template<typename T> static Bytes BytesOf(std::vector<T>& array)
++	{
++		return {reinterpret_cast<std::uint8_t*>(array.data()), array.size() * sizeof(T)};
++	}
++
++	// `make` fills the areas. It is tried at once: an area that does not come out as it was stays in
++	// the snapshot, as a copy that BringBack puts in place. What `make` reads may be taken later on:
++	// BringBack goes from the last one taken to the first.
++	void Take(std::vector<Bytes> areas, std::function<void()> make)
++	{
++		const std::vector<std::uint8_t> before = Joined(areas);
++		std::vector<Different> different;
++		const std::uint8_t* was = before.data();
++
++		Clear(areas);
++		make();
++
++		for (const Bytes area: areas) {
++			if (std::memcmp(area.data(), was, area.size()) != 0)
++				different.push_back({area, {was, was + area.size()}});
++			was += area.size();
++		}
++
++		differentCount += different.size();
++		Clear(areas);
++		entries.push_back({std::move(make), std::move(different)});
++	}
++
++	void BringBack()
++	{
++		for (; !entries.empty(); entries.pop_back()) {
++			entries.back().make();
++			for (const auto& [area, bytes]: entries.back().different)
++				std::memcpy(area.data(), bytes.data(), bytes.size());
++		}
++	}
++
++	std::size_t DifferentCount() const { return differentCount; }
++
++private:
++	struct Different {
++		Bytes area;
++		std::vector<std::uint8_t> bytes;
++	};
++	struct Entry {
++		std::function<void()> make;
++		std::vector<Different> different;
++	};
++
++	static std::vector<std::uint8_t> Joined(const std::vector<Bytes>& areas)
++	{
++		std::vector<std::uint8_t> joined;
++		std::size_t size = 0;
++		for (const Bytes area: areas)
++			size += area.size();
++		joined.reserve(size);
++		for (const Bytes area: areas)
++			joined.insert(joined.end(), area.begin(), area.end());
++		return joined;
++	}
++
++	static void Clear(const std::vector<Bytes>& areas)
++	{
++		for (const Bytes area: areas)
++			std::memset(area.data(), 0, area.size());
++	}
++
++	std::vector<Entry> entries;
++	std::size_t differentCount = 0;
++};
++
++#endif
 diff --git a/rts/System/Platform/Wasm/Snapshot.cpp b/rts/System/Platform/Wasm/Snapshot.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..52e6abe22075ae8ef3a670829ff333b22d3610b0
+index 0000000000000000000000000000000000000000..e84b37961f33006878c74d3ff2de0d4ddd8b4874
 --- /dev/null
 +++ b/rts/System/Platform/Wasm/Snapshot.cpp
-@@ -0,0 +1,181 @@
+@@ -0,0 +1,190 @@
 +/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
 +
 +// Linear memory holds everything of the engine but its threads: each has a stack pointer and call
@@ -1187,8 +1821,10 @@ index 0000000000000000000000000000000000000000..52e6abe22075ae8ef3a670829ff333b2
 +#include <map>
 +#include <string>
 +
++#include "CleanMemory.h"
 +#include "Lua/LuaUI.h"
 +#include "Net/GameServer.h"
++#include "SnapshotContents.h"
 +#include "SnapshotThreads.h"
 +#include "System/Config/ConfigHandler.h"
 +#include "System/Config/ConfigSource.h"
@@ -1275,7 +1911,9 @@ index 0000000000000000000000000000000000000000..52e6abe22075ae8ef3a670829ff333b2
 +	if (gameServer != nullptr)
 +		gameServer->RenewGameID();
 +
++	recoil_memory_keep_clean(0);
 +	StartThreads();
++	SnapshotContents::BringBack();
 +	LoadUI();
 +	state = Running;
 +}
@@ -1298,6 +1936,7 @@ index 0000000000000000000000000000000000000000..52e6abe22075ae8ef3a670829ff333b2
 +
 +	springApp = app;
 +	recoil_threads_keep_engine();
++	SnapshotContents::LeaveOut();
 +	EndThreads();
 +	Rest();
 +	GoOn();
@@ -1311,7 +1950,11 @@ index 0000000000000000000000000000000000000000..52e6abe22075ae8ef3a670829ff333b2
 +extern "C" {
 +
 +// Before main(): this load is for a snapshot.
-+EMSCRIPTEN_KEEPALIVE void recoil_snapshot_plan() { leavesOutUI = true; }
++EMSCRIPTEN_KEEPALIVE void recoil_snapshot_plan()
++{
++	leavesOutUI = true;
++	recoil_memory_keep_clean(1);
++}
 +
 +EMSCRIPTEN_KEEPALIVE void recoil_snapshot_request()
 +{
@@ -1427,6 +2070,127 @@ index 0000000000000000000000000000000000000000..7f4a35d48a4c646f5b85ee63c2abe398
 +    spawnThread({startRoutine, arg: 0, pthread_ptr: {{{ from64Expr('_recoil_threads_engine()') }}}, transferList: []});
 +  },
 +});
+diff --git a/rts/System/Platform/Wasm/SnapshotContents.cpp b/rts/System/Platform/Wasm/SnapshotContents.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..e994f7353e15642230260c3bc7f06fe616238a1d
+--- /dev/null
++++ b/rts/System/Platform/Wasm/SnapshotContents.cpp
+@@ -0,0 +1,97 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++#include "SnapshotContents.h"
++
++#include "LeftOut.h"
++#include "Lua/LuaGaia.h"
++#include "Lua/LuaRules.h"
++#include "Map/ReadMap.h"
++#include "Map/SMF/SMFReadMap.h"
++#include "Sim/Path/IPathManager.h"
++#include "Sim/Path/QTPFS/PathManager.h"
++#include "System/FileSystem/Archives/PoolArchive.h"
++#include "System/FileSystem/Archives/SevenZipArchive.h"
++#include "System/FileSystem/VFSHandler.h"
++#include "System/Log/ILog.h"
++#include "System/Misc/SpringTime.h"
++
++// the render interface's (bar-web), absent without it
++std::span<std::uint8_t> BarRenderInterfaceHeights() __attribute__((weak));
++void BarRenderInterfaceCopyHeights() __attribute__((weak));
++
++namespace {
++
++LeftOut leftOut;
++
++// `make` is worth its place in a start only while it is faster than the download that it saves.
++std::function<void()> Timed(const char* what, std::function<void()> make)
++{
++	return [what, make = std::move(make)] {
++		const spring_time start = spring_gettime();
++		make();
++		LOG("[Snapshot] %s: made again in %.1f ms", what, (spring_gettime() - start).toMilliSecsf());
++	};
++}
++
++void CollectLuaGarbage()
++{
++	if (luaRules != nullptr)
++		luaRules->CollectGarbage(true);
++	if (luaGaia != nullptr)
++		luaGaia->CollectGarbage(true);
++}
++
++void LeaveOutPublishedHeights()
++{
++	if (BarRenderInterfaceHeights)
++		leftOut.Take({BarRenderInterfaceHeights()}, Timed("published heights", BarRenderInterfaceCopyHeights));
++}
++
++// The heights come from the map's file, everything else from the heights.
++void LeaveOutMap()
++{
++	leftOut.Take(readMap->DerivedArrays(), Timed("arrays from the heights", [] { readMap->Derive(); }));
++
++	if (auto* smf = dynamic_cast<CSMFReadMap*>(readMap); smf != nullptr) {
++		leftOut.Take({smf->SyncedHeights()}, Timed("heights", [smf] { smf->ReadSyncedHeights(); }));
++		leftOut.Take({LeftOut::BytesOf(smf->GetMapFile().GetFileHandler()->GetBuffer())}, Timed("map file", [smf] { smf->GetMapFile().ReadAgain(); }));
++	}
++}
++
++void LeaveOutPaths()
++{
++	if (auto* paths = dynamic_cast<QTPFS::PathManager*>(pathManager); paths != nullptr)
++		leftOut.Take(paths->NetPoints(), Timed("crossing points of the path nodes", [paths] { paths->DeriveNetPoints(); }));
++}
++
++void LeaveOutPoolSums()
++{
++	vfsHandler->ForEachArchive([](IArchive* archive) {
++		if (auto* pool = dynamic_cast<CPoolArchive*>(archive); pool != nullptr)
++			leftOut.Take(pool->Sums(), Timed("names of the pool's files", [pool] { pool->ReadSums(); }));
++	});
++}
++
++// After everything that is read from archives.
++void ForgetUnpacked()
++{
++	vfsHandler->ForEachArchive([](IArchive* archive) {
++		if (auto* sevenZip = dynamic_cast<CSevenZipArchive*>(archive); sevenZip != nullptr)
++			sevenZip->ForgetUnpacked();
++	});
++}
++
++}
++
++void SnapshotContents::LeaveOut()
++{
++	CollectLuaGarbage();
++	LeaveOutPublishedHeights();
++	LeaveOutMap();
++	LeaveOutPaths();
++	LeaveOutPoolSums();
++	ForgetUnpacked();
++	LOG("[Snapshot] %u areas did not come out the same", static_cast<unsigned>(leftOut.DifferentCount()));
++}
++
++void SnapshotContents::BringBack() { leftOut.BringBack(); }
+diff --git a/rts/System/Platform/Wasm/SnapshotContents.h b/rts/System/Platform/Wasm/SnapshotContents.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..6f6ca151e30883962e1758349d8c0d50478f7907
+--- /dev/null
++++ b/rts/System/Platform/Wasm/SnapshotContents.h
+@@ -0,0 +1,12 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++#ifndef SNAPSHOT_CONTENTS_H
++#define SNAPSHOT_CONTENTS_H
++
++// What of a loaded game a snapshot does not carry: Lua's garbage, and what can be made again.
++namespace SnapshotContents {
++	void LeaveOut();
++	void BringBack();
++}
++
++#endif
 diff --git a/rts/System/Platform/Wasm/SnapshotThreads.c b/rts/System/Platform/Wasm/SnapshotThreads.c
 new file mode 100644
 index 0000000000000000000000000000000000000000..ffe0eff49b5694d34255d5c7a2b57257de22ac89
@@ -1620,19 +2384,23 @@ index 5c9f5abc6c83e161db7bb263d99d499cbfd49a8d..1d344b5dfa2e46c6587b49757c466666
  			input.PushEvents();
  
 diff --git a/rts/build/cmake/Wasm/RecoilWasm.cmake b/rts/build/cmake/Wasm/RecoilWasm.cmake
-index 5112005ee0dbaa912b6b800f7e4c717fb96e50c0..ee9dc553c4e76106ba77829483a0f4fab8f77124 100644
+index 5112005ee0dbaa912b6b800f7e4c717fb96e50c0..3636aa12dde86ad6a5fed936df4a4f7ca4695078 100644
 --- a/rts/build/cmake/Wasm/RecoilWasm.cmake
 +++ b/rts/build/cmake/Wasm/RecoilWasm.cmake
-@@ -63,6 +63,8 @@ set(RECOIL_WASM_LINUX_DIR "${CMAKE_SOURCE_DIR}/rts/System/Platform/Linux")
+@@ -61,8 +61,12 @@ add_library(prd::libcurl ALIAS recoil_wasm_curl_stub)
+ # files that build for wasm are reused; Platform/Wasm/ holds the rest.
+ set(RECOIL_WASM_LINUX_DIR "${CMAKE_SOURCE_DIR}/rts/System/Platform/Linux")
  set(sources_engine_System_Platform_Wasm
++	"${RECOIL_WASM_PLATFORM_DIR}/CleanMemory.c"
  	"${RECOIL_WASM_PLATFORM_DIR}/CrashHandler.cpp"
  	"${RECOIL_WASM_PLATFORM_DIR}/LibcStubs.cpp"
 +	"${RECOIL_WASM_PLATFORM_DIR}/Snapshot.cpp"
++	"${RECOIL_WASM_PLATFORM_DIR}/SnapshotContents.cpp"
 +	"${RECOIL_WASM_PLATFORM_DIR}/SnapshotThreads.c"
  	"${RECOIL_WASM_LINUX_DIR}/Hardware.cpp"
  	"${RECOIL_WASM_LINUX_DIR}/MessageBox.cpp"
  	"${RECOIL_WASM_LINUX_DIR}/WindowManagerHelper.cpp"
-@@ -77,6 +79,8 @@ set(sources_engine_System_Threading_Wasm
+@@ -77,6 +81,8 @@ set(sources_engine_System_Threading_Wasm
  # - main() runs on a pthread, so the browser main thread (or node's) stays free.
  # - 128 MB at start (static data alone is ~40 MB), growable up to
  #   RECOIL_WASM_MAXIMUM_MEMORY.
@@ -1641,7 +2409,7 @@ index 5112005ee0dbaa912b6b800f7e4c717fb96e50c0..ee9dc553c4e76106ba77829483a0f4fa
  # - malloc aborts when memory runs out instead of returning NULL: a write
  #   through NULL does not trap in wasm, it overwrites static data.
  # - Emscripten's allocator, RECOIL_WASM_MALLOC. mimalloc is the default;
-@@ -93,6 +97,7 @@ set(RECOIL_WASM_LINK_FLAGS
+@@ -93,6 +99,7 @@ set(RECOIL_WASM_LINK_FLAGS
  	-sALLOW_MEMORY_GROWTH=1
  	-sINITIAL_MEMORY=128MB
  	-sMAXIMUM_MEMORY=${RECOIL_WASM_MAXIMUM_MEMORY}
@@ -1649,7 +2417,22 @@ index 5112005ee0dbaa912b6b800f7e4c717fb96e50c0..ee9dc553c4e76106ba77829483a0f4fa
  	-sSTACK_SIZE=8MB
  	-sDEFAULT_PTHREAD_STACK_SIZE=2MB
  	-sABORTING_MALLOC=1
-@@ -108,13 +113,18 @@ set(RECOIL_WASM_NODE_LINK_FLAGS -sNODERAWFS=1)
+@@ -100,6 +107,14 @@ set(RECOIL_WASM_LINK_FLAGS
+ 	-sEXIT_RUNTIME=1
+ 	-sUSE_ZLIB=1 -sUSE_LIBPNG=1 -sUSE_LIBJPEG=1 -sUSE_FREETYPE=1
+ )
++# What frees memory, sent through CleanMemory.c.
++set(RECOIL_WASM_FREEING_FUNCTIONS
++	free realloc _ZdlPv _ZdaPv _ZdlPvm _ZdaPvm
++	_ZdlPvSt11align_val_t _ZdaPvSt11align_val_t _ZdlPvmSt11align_val_t _ZdaPvmSt11align_val_t
++)
++foreach(function IN LISTS RECOIL_WASM_FREEING_FUNCTIONS)
++	list(APPEND RECOIL_WASM_LINK_FLAGS -Wl,--wrap=${function})
++endforeach()
+ # node: the engine sees the real file system (NODERAWFS).
+ set(RECOIL_WASM_NODE_LINK_FLAGS -sNODERAWFS=1)
+ # web: an ES module factory, createSpringHeadless(), imported by a
+@@ -108,13 +123,18 @@ set(RECOIL_WASM_NODE_LINK_FLAGS -sNODERAWFS=1)
  # read-only WORKERFS mount (read on demand from File objects, never copied into
  # wasm memory), the write directory in memory. wasmMemory is exported for the
  # page's memory figure.
@@ -1669,7 +2452,7 @@ index 5112005ee0dbaa912b6b800f7e4c717fb96e50c0..ee9dc553c4e76106ba77829483a0f4fa
  )
  if(RECOIL_WASM_ENV STREQUAL "web")
  	list(APPEND RECOIL_WASM_LINK_FLAGS ${RECOIL_WASM_WEB_LINK_FLAGS})
-@@ -206,3 +216,14 @@ function(recoil_wasm_link_static_ai)
+@@ -206,3 +226,14 @@ function(recoil_wasm_link_static_ai)
  	target_link_libraries(engine-headless recoil_wasm_static_ai)
  endfunction()
  cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL recoil_wasm_link_static_ai)
@@ -1684,3 +2467,78 @@ index 5112005ee0dbaa912b6b800f7e4c717fb96e50c0..ee9dc553c4e76106ba77829483a0f4fa
 +	set_property(TARGET engine-headless APPEND PROPERTY LINK_DEPENDS "${RECOIL_WASM_PLATFORM_DIR}/Snapshot.js")
 +endfunction()
 +cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL recoil_wasm_snapshot)
+diff --git a/test/CMakeLists.txt b/test/CMakeLists.txt
+index 61ed08519a1b7cea48129d880d7fca1f4d2d4d1e..543375b75d8b87a7724d46063759fde2d7cc75e6 100644
+--- a/test/CMakeLists.txt
++++ b/test/CMakeLists.txt
+@@ -299,6 +299,16 @@ endif()
+ 	spring_test_compile_fail(testBitwiseEnum_fail3 ${test_src} "-DTEST3")
+ 
+ 
++################################################################################
++### LeftOut
++	set(test_name LeftOut)
++	set(test_src
++			"${CMAKE_CURRENT_SOURCE_DIR}/engine/System/Platform/testLeftOut.cpp"
++			${test_Catch_main}
++		)
++	add_spring_test(${test_name} "${test_src}" "" "")
++
++
+ ################################################################################
+ ### FileSystem
+ 	set(test_name FileSystem)
+diff --git a/test/engine/System/Platform/testLeftOut.cpp b/test/engine/System/Platform/testLeftOut.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..101b23a59d998eb08094e2dbeb282c4a5b2928f7
+--- /dev/null
++++ b/test/engine/System/Platform/testLeftOut.cpp
+@@ -0,0 +1,48 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++#include "System/Platform/Wasm/LeftOut.h"
++
++#include <catch_amalgamated.hpp>
++
++using Array = std::vector<std::uint8_t>;
++
++TEST_CASE("What is left out is zero until it is made again")
++{
++	Array array = {1, 2, 3};
++	LeftOut leftOut;
++
++	leftOut.Take({array}, [&array] { array = {1, 2, 3}; });
++	CHECK(array == Array{0, 0, 0});
++
++	leftOut.BringBack();
++	CHECK(array == Array{1, 2, 3});
++	CHECK(leftOut.DifferentCount() == 0);
++}
++
++TEST_CASE("An area that is made otherwise comes back as it was")
++{
++	Array same = {1, 2};
++	Array other = {3, 4};
++	LeftOut leftOut;
++
++	leftOut.Take({same, other}, [&] { same = {1, 2}; other = {3, 5}; });
++	leftOut.BringBack();
++
++	CHECK(same == Array{1, 2});
++	CHECK(other == Array{3, 4});
++	CHECK(leftOut.DifferentCount() == 1);
++}
++
++TEST_CASE("What another was made from may be left out after it")
++{
++	Array source = {1, 2};
++	Array copy = source;
++	LeftOut leftOut;
++
++	leftOut.Take({copy}, [&] { copy = source; });
++	leftOut.Take({source}, [&] { source = {1, 2}; });
++	leftOut.BringBack();
++
++	CHECK(copy == Array{1, 2});
++	CHECK(leftOut.DifferentCount() == 0);
++}
