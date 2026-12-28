@@ -4,7 +4,11 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
-import { EARLY_FORMAT } from "../../../pages/player/early/early-map.mjs";
+import {
+  EARLY_FOLDER,
+  EARLY_FORMAT,
+  earlyListPath,
+} from "../../../pages/player/early/early-list.mjs";
 import { fogColourOf } from "../../../pages/player/viewer/map-atmosphere.mjs";
 import { readSmf } from "../../../renderer/ts/assets/src/index.ts";
 import { writePausedStatus } from "../../../tools/replay/src/encode/paused-status.ts";
@@ -13,6 +17,7 @@ type Colour = [number, number, number];
 
 export interface Captured {
   map: string;
+  layout: number; // the block's, RenderInterface.LAYOUT_VERSION
   block: Uint8Array; // compactBlockCopy's, before the start
   smf: Uint8Array;
   mapinfo: Uint8Array;
@@ -35,10 +40,13 @@ function store(folder: string, bytes: Uint8Array): string {
   return file;
 }
 
-/** Adds the map to the folder's index, in place of an older entry of it. */
-export function addEarlyMap(folder: string, captured: Captured): void {
+/** Adds the map to the list of the game version `packageMd5` in the content folder `content`, in place
+ * of an older entry of it; returns the list's path there. */
+export function addEarlyMap(content: string, packageMd5: string, captured: Captured): string {
+  const folder = join(content, EARLY_FOLDER);
   mkdirSync(folder, { recursive: true });
-  const path = join(folder, "index.json");
+  const list = earlyListPath(packageMd5, captured.layout);
+  const path = join(content, list);
   const maps = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")).maps : {};
   writePausedStatus(captured.block, 0);
   maps[captured.map] = {
@@ -49,4 +57,5 @@ export function addEarlyMap(folder: string, captured: Captured): void {
     colours: coloursOf(captured.boxes),
   };
   writeFileSync(path, JSON.stringify({ format: EARLY_FORMAT, maps }));
+  return list;
 }

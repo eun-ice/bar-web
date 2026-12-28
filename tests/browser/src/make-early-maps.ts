@@ -1,9 +1,9 @@
 // Makes the maps that a skirmish shows while its engine loads, into the site's
-// content/early-maps/, which goes to the data host as it is.
+// content folder or --out, from where bar-main's ops early-maps takes them to the data host.
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { Page } from "playwright-core";
-import { EARLY_FOLDER } from "../../../pages/player/early/early-map.mjs";
+import { knownPackage, PINNED_GAME } from "../../../pages/player/data/pinned-game.mjs";
 import { launchHeadless } from "./browser.ts";
 import { addEarlyMap, type Captured } from "./early-map-store.ts";
 import { startServer } from "./static-server.ts";
@@ -11,6 +11,7 @@ import { startServer } from "./static-server.ts";
 const USAGE = `usage: browser-test.sh --make-early-maps [options] <site> [map...]
   <site>     a site folder of browser-replay.sh --skirmish --site-only
   <map>      a map as the skirmish page's map= names it (default: the page's own)
+  --out <dir>     the content folder written to (default <site>/content)
   --port <n>      port to serve the site on (default 8190)
   --profile <dir> browser profile, which keeps the game's files (default <site>/../early-profile)`;
 
@@ -25,7 +26,7 @@ async function readGame() {
     skirmish: { ask(request: string): Promise<string> };
   };
   const scene = "/renderer/ts/scene/dist/index.js";
-  const { compactBlockCopy } = await import(scene);
+  const { compactBlockCopy, RenderInterface } = await import(scene);
   const { viewer } = page.ui;
   const { buffer, blockOffset } = viewer.reader;
   const text = (bytes: Uint8Array) =>
@@ -36,6 +37,7 @@ async function readGame() {
     });
   return {
     map: viewer.map.name as string,
+    layout: RenderInterface.LAYOUT_VERSION as number,
     block: await text(compactBlockCopy(buffer, blockOffset, { beforeStart: true })),
     smf: await text(await viewer.fetchAsset(viewer.map.fileName)),
     mapinfo: await text(await viewer.findAsset("mapinfo.lua")),
@@ -62,11 +64,16 @@ async function capture(page: Page, address: string): Promise<Captured> {
 async function main(): Promise<void> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { port: { type: "string", default: "8190" }, profile: { type: "string" } },
+    options: {
+      port: { type: "string", default: "8190" },
+      profile: { type: "string" },
+      out: { type: "string" },
+    },
   });
   const [site, ...maps] = positionals;
   if (!site) throw new Error(USAGE);
-  const folder = join(resolve(site), "content", EARLY_FOLDER);
+  const out = resolve(values.out ?? join(site, "content"));
+  const md5 = knownPackage(PINNED_GAME) as string; // the page plays this version
   const server = await startServer(resolve(site), Number(values.port));
   const session = await launchHeadless({
     profile: resolve(values.profile ?? join(site, "../early-profile")),
@@ -78,8 +85,7 @@ async function main(): Promise<void> {
         session.page,
         `http://127.0.0.1:${values.port}/${PAGE}${query}`,
       );
-      addEarlyMap(folder, captured);
-      console.log(`==> ${captured.map} into ${folder}`);
+      console.log(`==> ${captured.map}: ${addEarlyMap(out, md5, captured)} in ${out}`);
     }
   } finally {
     await session.close();
