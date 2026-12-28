@@ -1,4 +1,4 @@
-# recoil: 2026.09.03 with its series..web/snapshot
+# recoil: 2026.09.03 with its series..web/light-join-all
 # Written by scripts/engine-patches.sh export-light; applied by scripts/engine-patches.sh apply.
 
 diff --git a/rts/Game/CMakeLists.txt b/rts/Game/CMakeLists.txt
@@ -243,6 +243,86 @@ index 0000000000000000000000000000000000000000..31b2bd6f2fe477f35c9cf59d8fee2017
 +}
 +
 +#endif
+diff --git a/rts/Lua/LuaGarbageCollectCtrl.h b/rts/Lua/LuaGarbageCollectCtrl.h
+index 4e951e5937750b12c9dfc938cf72eedfb9d8ee6a..f3d0b0ff0bcf751ce77255b7edad675772da9b47 100644
+--- a/rts/Lua/LuaGarbageCollectCtrl.h
++++ b/rts/Lua/LuaGarbageCollectCtrl.h
+@@ -3,6 +3,7 @@
+ #ifndef SPRING_LUA_GARBAGE_COLLECT_CTRL_H
+ #define SPRING_LUA_GARBAGE_COLLECT_CTRL_H
+ 
++#include <algorithm>
+ #include <limits>
+ 
+ struct SLuaGarbageCollectCtrl {
+@@ -18,6 +19,23 @@ struct SLuaGarbageCollectCtrl {
+ 	float minLoopRunTime =   0.0f;
+ 	float maxLoopRunTime = 100.0f;
+ 
++	// Headless builds: a cycle begins once the footprint has grown by half (at least 4 MB) since the
++	// last one ended, and then gets at least CYCLE_RUN_TIME a call until it ends.
++	static constexpr int MIN_GROWTH_KB = 4 * 1024;
++	static constexpr float CYCLE_RUN_TIME = 1.0f;
++
++	int  footPrintAfterCycle = 0; // in KB
++	bool inCycle = false;
++
++	bool CycleDue(int footPrint) {
++		const int growth = std::max(footPrintAfterCycle / 2, MIN_GROWTH_KB);
++		return (inCycle = inCycle || footPrint > (footPrintAfterCycle + growth));
++	}
++	void CycleEnded(int footPrint) {
++		footPrintAfterCycle = footPrint;
++		inCycle = false;
++	}
++
+ 	float baseRunTimeMult = 0.0f;
+ 	float baseMemLoadMult = 0.0f;
+ };
+diff --git a/rts/Lua/LuaHandle.cpp b/rts/Lua/LuaHandle.cpp
+index 5e887903ba87f779a257e6e9d05190ee5c27c744..45c974f61c1f3e1b3304accfeab8913a978995d4 100644
+--- a/rts/Lua/LuaHandle.cpp
++++ b/rts/Lua/LuaHandle.cpp
+@@ -4298,8 +4298,14 @@ void CLuaHandle::CollectGarbage(bool forced)
+ 	const float gcMemLoadMult = D.gcCtrl.baseMemLoadMult;
+ 	const float gcRunTimeMult = D.gcCtrl.baseRunTimeMult;
+ 
++#ifndef HEADLESS
+ 	if (!forced && spring_lua_alloc_skip_gc(gcMemLoadMult))
+ 		return;
++#else
++	// skipping at random by the share of a limit of gigabytes would leave garbage many times the live data
++	if (!forced && !D.gcCtrl.CycleDue(lua_gc(L_GC, LUA_GCCOUNT, 0)))
++		return;
++#endif
+ 
+ 	LUA_CALL_IN_CHECK_NAMED(L, (GetLuaContextData(L)->synced)? "Lua::CollectGarbage::Synced": "Lua::CollectGarbage::Unsynced");
+ 
+@@ -4318,7 +4324,11 @@ void CLuaHandle::CollectGarbage(bool forced)
+ 	// mean too much time is spent on it, must weigh the per-call period
+ 	const float gcSpeedFactor = std::clamp(gs->speedFactor * (1 - gs->PreSimFrame()) * (1 - gs->paused), 1.0f, 50.0f);
+ 	const float gcBaseRunTime = smoothstep(10.0f, 100.0f, gcMemFootPrint / 1024);
++#ifndef HEADLESS
+ 	const float gcLoopRunTime = std::clamp((gcBaseRunTime * gcRunTimeMult) / gcSpeedFactor, D.gcCtrl.minLoopRunTime, D.gcCtrl.maxLoopRunTime);
++#else
++	const float gcLoopRunTime = std::max((gcBaseRunTime * gcRunTimeMult) / gcSpeedFactor, D.gcCtrl.CYCLE_RUN_TIME);
++#endif
+ 
+ 	const spring_time startTime = spring_gettime();
+ 	const spring_time   endTime = startTime + spring_msecs(gcLoopRunTime);
+@@ -4336,6 +4346,12 @@ void CLuaHandle::CollectGarbage(bool forced)
+ 
+ 		gcMemFootPrint = gcMemFootPrintNow;
+ 
++#ifdef HEADLESS
++		D.gcCtrl.CycleEnded(gcMemFootPrintNow);
++		if (!forced)
++			break;
++#endif
++
+ 		// early-exit if cycle didn't free any memory
+ 		if (gcMemFootPrintDif == 0)
+ 			break;
 diff --git a/rts/Lua/LuaHandleSynced.cpp b/rts/Lua/LuaHandleSynced.cpp
 index 709b40367c7f8c4cfd7859d7d63947473d8cf11b..7d1f827da4f6795284af15200a6e0f0e6f7895cd 100644
 --- a/rts/Lua/LuaHandleSynced.cpp
@@ -257,6 +337,73 @@ index 709b40367c7f8c4cfd7859d7d63947473d8cf11b..7d1f827da4f6795284af15200a6e0f0e
  
  	if (!LoadCode(L, std::move(code), file)) {
  		KillLua();
+diff --git a/rts/Map/BasicMapDamage.cpp b/rts/Map/BasicMapDamage.cpp
+index be251eb5135cdcc80d916f261db563478d48ed3a..8305d272031172af34f2434d1845d7203250208c 100644
+--- a/rts/Map/BasicMapDamage.cpp
++++ b/rts/Map/BasicMapDamage.cpp
+@@ -52,11 +52,8 @@ void CBasicMapDamage::Init()
+ 	explUpdateQueueIdx = 0;
+ 
+ 	explosionSquaresPool.clear();
+-	explosionSquaresPool.resize(4 * 1024 * 1024);
+ 	explosionUpdateQueue.clear();
+ 	explosionUpdateQueue.reserve(64);
+-
+-	std::fill(explosionSquaresPool.begin(), explosionSquaresPool.end(), 0.0f);
+ }
+ 
+ 
+@@ -268,7 +265,7 @@ void CBasicMapDamage::Update()
+ 
+ 		for (int y = e.y1; y <= e.y2; ++y) {
+ 			for (int x = e.x1; x <= e.x2; ++x) {
+-				readMap->AddHeight(y * mapDims.mapxp1 + x, explosionSquaresPool[ (expSquarePoolIdx++) % explosionSquaresPool.size() ]);
++				readMap->AddHeight(y * mapDims.mapxp1 + x, explosionSquaresPool[ (expSquarePoolIdx++) % MAX_EXPLOSION_SQUARES ]);
+ 			}
+ 		}
+ 
+@@ -307,5 +304,7 @@ void CBasicMapDamage::Update()
+ 	// no more explosions left to process, clear queue for real
+ 	explosionUpdateQueue.clear();
+ 	explUpdateQueueIdx = 0;
++	// nor does anything refer to a square
++	explSquaresPoolIdx = 0;
+ }
+ 
+diff --git a/rts/Map/BasicMapDamage.h b/rts/Map/BasicMapDamage.h
+index adb026adc23e2be3eda1ca1215b737f77a5da453..86f084e70b3fe29285e96e64b71a6324b6172c2b 100644
+--- a/rts/Map/BasicMapDamage.h
++++ b/rts/Map/BasicMapDamage.h
+@@ -22,10 +22,13 @@ public:
+ 
+ private:
+ 	void SetExplosionSquare(float v) {
+-		explosionSquaresPool[explSquaresPoolIdx] = v;
++		if (explSquaresPoolIdx == explosionSquaresPool.size())
++			explosionSquaresPool.push_back(v);
++		else
++			explosionSquaresPool[explSquaresPoolIdx] = v;
+ 
+ 		explSquaresPoolIdx += 1;
+-		explSquaresPoolIdx %= explosionSquaresPool.size();
++		explSquaresPoolIdx %= MAX_EXPLOSION_SQUARES;
+ 	}
+ 
+ 	struct ExploBuilding {
+@@ -58,11 +61,13 @@ private:
+ 		std::vector<ExploBuilding> buildings;
+ 	};
+ 
++	// a ring of at most MAX_EXPLOSION_SQUARES, grown to what the explosions under way need
+ 	std::vector<float> explosionSquaresPool;
+ 	std::vector<Explo> explosionUpdateQueue;
+ 
+ 	static constexpr unsigned int CRATER_TABLE_SIZE = 200;
+ 	static constexpr unsigned int EXPLOSION_LIFETIME = 10;
++	static constexpr unsigned int MAX_EXPLOSION_SQUARES = 4 * 1024 * 1024;
+ 
+ 	unsigned int explSquaresPoolIdx = 0;
+ 	unsigned int explUpdateQueueIdx = 0;
 diff --git a/rts/Map/CMakeLists.txt b/rts/Map/CMakeLists.txt
 index b3f4d929c6cce17e85af59a78daa3b7beb976a1b..5b82f69f58fc00abfca2204700edd3c752854253 100644
 --- a/rts/Map/CMakeLists.txt
@@ -269,6 +416,96 @@ index b3f4d929c6cce17e85af59a78daa3b7beb976a1b..5b82f69f58fc00abfca2204700edd3c7
  		"${CMAKE_CURRENT_SOURCE_DIR}/Generation/BlankMapGenerator.cpp"
  		"${CMAKE_CURRENT_SOURCE_DIR}/SMF/SMFGroundDrawer.cpp"
  		"${CMAKE_CURRENT_SOURCE_DIR}/SMF/SMFGroundTextures.cpp"
+diff --git a/rts/Map/ReadMap.cpp b/rts/Map/ReadMap.cpp
+index 53eab2e2982e290adf3293e8d97f0935862f64ac..a00cfc7f060bd3022e83028a8596280a806eae82 100644
+--- a/rts/Map/ReadMap.cpp
++++ b/rts/Map/ReadMap.cpp
+@@ -129,6 +129,17 @@ std::vector<float3> CReadMap::centerNormals2D;
+ std::vector<uint8_t> CReadMap::  syncedHeightMapDigests;
+ std::vector<uint8_t> CReadMap::unsyncedHeightMapDigests;
+ 
++// Headless builds draw no ground and keep one set of normals. Only unsynced Lua can
++// tell, on ground that changed out of sight.
++static const std::vector<float3>& UnsyncedNormals(const std::vector<float3>& synced, const std::vector<float3>& unsynced)
++{
++#ifdef HEADLESS
++	return synced;
++#else
++	return unsynced;
++#endif
++}
++
+ 
+ MapTexture::~MapTexture() {
+ 	// do NOT delete a Lua-set texture here!
+@@ -269,10 +280,10 @@ void CReadMap::PostLoad()
+ 	sharedCenterHeightMaps[0] = &centerHeightMap[0]; // NO UNSYNCED VARIANT
+ 	sharedCenterHeightMaps[1] = &centerHeightMap[0];
+ 
+-	sharedFaceNormals[0] = &faceNormalsUnsynced[0];
++	sharedFaceNormals[0] = &UnsyncedNormals(faceNormalsSynced, faceNormalsUnsynced)[0];
+ 	sharedFaceNormals[1] = &faceNormalsSynced[0];
+ 
+-	sharedCenterNormals[0] = &centerNormalsUnsynced[0];
++	sharedCenterNormals[0] = &UnsyncedNormals(centerNormalsSynced, centerNormalsUnsynced)[0];
+ 	sharedCenterNormals[1] = &centerNormalsSynced[0];
+ 
+ 	sharedSlopeMaps[0] = &slopeMap[0]; // NO UNSYNCED VARIANT
+@@ -344,12 +355,16 @@ void CReadMap::Initialize()
+ 	originalHeightMap.resize(mapDims.mapxp1 * mapDims.mapyp1);
+ 	faceNormalsSynced.clear();
+ 	faceNormalsSynced.resize(mapDims.mapx * mapDims.mapy * 2);
++#ifndef HEADLESS
+ 	faceNormalsUnsynced.clear();
+ 	faceNormalsUnsynced.resize(mapDims.mapx * mapDims.mapy * 2);
++#endif
+ 	centerNormalsSynced.clear();
+ 	centerNormalsSynced.resize(mapDims.mapx * mapDims.mapy);
++#ifndef HEADLESS
+ 	centerNormalsUnsynced.clear();
+ 	centerNormalsUnsynced.resize(mapDims.mapx * mapDims.mapy);
++#endif
+ 	centerNormals2D.clear();
+ 	centerNormals2D.resize(mapDims.mapx * mapDims.mapy);
+ 	centerHeightMap.clear();
+@@ -387,10 +402,10 @@ void CReadMap::Initialize()
+ 		sharedCenterHeightMaps[0] = &centerHeightMap[0]; // NO UNSYNCED VARIANT
+ 		sharedCenterHeightMaps[1] = &centerHeightMap[0];
+ 
+-		sharedFaceNormals[0] = &faceNormalsUnsynced[0];
++		sharedFaceNormals[0] = &UnsyncedNormals(faceNormalsSynced, faceNormalsUnsynced)[0];
+ 		sharedFaceNormals[1] = &faceNormalsSynced[0];
+ 
+-		sharedCenterNormals[0] = &centerNormalsUnsynced[0];
++		sharedCenterNormals[0] = &UnsyncedNormals(centerNormalsSynced, centerNormalsUnsynced)[0];
+ 		sharedCenterNormals[1] = &centerNormalsSynced[0];
+ 
+ 		sharedSlopeMaps[0] = &slopeMap[0]; // NO UNSYNCED VARIANT
+@@ -729,11 +744,13 @@ void CReadMap::UpdateFaceNormals(const SRectangle& rect, bool initialize)
+ 			centerNormalsSynced[y * mapDims.mapx + x] = (fnTL + fnBR).Normalize();
+ 			centerNormals2D[y * mapDims.mapx + x] = (fnTL + fnBR).Normalize2D();
+ 
++#ifndef HEADLESS
+ 			if (initialize) {
+ 				faceNormalsUnsynced[(y * mapDims.mapx + x) * 2    ] = faceNormalsSynced[(y * mapDims.mapx + x) * 2    ];
+ 				faceNormalsUnsynced[(y * mapDims.mapx + x) * 2 + 1] = faceNormalsSynced[(y * mapDims.mapx + x) * 2 + 1];
+ 				centerNormalsUnsynced[y * mapDims.mapx + x] = centerNormalsSynced[y * mapDims.mapx + x];
+ 			}
++#endif
+ 		}
+ 	}, 64);
+ }
+@@ -913,8 +930,10 @@ void CReadMap::CopySyncedToUnsynced()
+ {
+ 	RECOIL_DETAILED_TRACY_ZONE;
+ 	CopySyncedToUnsyncedImpl(*heightMapSyncedPtr, *heightMapUnsyncedPtr);
++#ifndef HEADLESS
+ 	CopySyncedToUnsyncedImpl(faceNormalsSynced, faceNormalsUnsynced);
+ 	CopySyncedToUnsyncedImpl(centerNormalsSynced, centerNormalsUnsynced);
++#endif
+ 	eventHandler.UnsyncedHeightMapUpdate(SRectangle{ 0, 0, mapDims.mapx, mapDims.mapy });
+ }
+ 
 diff --git a/rts/Map/ReadMap.h b/rts/Map/ReadMap.h
 index a84fe2c50a1a2b9b6e6a27c236c259f519cb2e1c..6be220dedd707bdb2be7e1f69ba99bf1c280723a 100644
 --- a/rts/Map/ReadMap.h
@@ -498,10 +735,23 @@ index bdea21efd6a27dfbbde5107ba752481264f95467..b684f5cc9c13badb93cfb6272b188b6b
  	SMFHeader header;
  	MapFeatureHeader featureHeader;
 diff --git a/rts/Map/SMF/SMFReadMap.cpp b/rts/Map/SMF/SMFReadMap.cpp
-index 436e7e27944e05a2895a004b8d2d70abd0ad7a72..e3277ace5b1f741b0c22354423e318fe327edb55 100644
+index 436e7e27944e05a2895a004b8d2d70abd0ad7a72..4daf3a19b82c1c368e2e9cf7f9080a5ada0a71f3 100644
 --- a/rts/Map/SMF/SMFReadMap.cpp
 +++ b/rts/Map/SMF/SMFReadMap.cpp
-@@ -158,6 +158,21 @@ void CSMFReadMap::LoadHeightMap()
+@@ -88,10 +88,12 @@ CSMFReadMap::CSMFReadMap(const std::string& mapName): CEventClient("[CSMFReadMap
+ 
+ 		LoadMinimap();
+ 
++#ifndef HEADLESS // files of up to several MB that nothing draws
+ 		CreateSpecularTex();
+ 		CreateSplatDetailTextures();
+ 		CreateGrassTex();
+ 		CreateDetailTex();
++#endif
+ 		CreateShadingTex();
+ 		CreateNormalTex();
+ 		CreateHeightMapTex();
+@@ -158,6 +160,21 @@ void CSMFReadMap::LoadHeightMap()
  }
  
  
@@ -523,6 +773,28 @@ index 436e7e27944e05a2895a004b8d2d70abd0ad7a72..e3277ace5b1f741b0c22354423e318fe
  void CSMFReadMap::LoadMinimap()
  {
  	RECOIL_DETAILED_TRACY_ZONE;
+@@ -307,7 +324,10 @@ void CSMFReadMap::CreateSplatDetailTextures()
+ 
+ 		CBitmap splatDetailNormalTextureBM;
+ 
+-		if (!splatDetailNormalTextureBM.Load(mapInfo->smf.splatDetailNormalTexNames[i])) {
++#ifndef HEADLESS // nothing is drawn: the file is not even opened
++		if (!splatDetailNormalTextureBM.Load(mapInfo->smf.splatDetailNormalTexNames[i]))
++#endif
++		{
+ 			splatDetailNormalTextureBM.Alloc(1, 1, 4);
+ 			splatDetailNormalTextureBM.GetRawMem()[0] = 127; // RGB is packed standard normal map
+ 			splatDetailNormalTextureBM.GetRawMem()[1] = 127;
+@@ -470,7 +490,9 @@ void CSMFReadMap::UpdateHeightMapUnsynced(const SRectangle& update)
+ 	UpdateCornerHeightMapUnsynced(update);
+ 	UpdateHeightMapTexture(update);
+ 	UpdateHeightBoundsUnsynced(update);
++#ifndef HEADLESS // unsynced readers get the synced normals, see CReadMap
+ 	UpdateFaceNormalsUnsynced(update);
++#endif
+ 	UpdateVisNormalsAndShadingTexture(update);
+ }
+ 
 diff --git a/rts/Map/SMF/SMFReadMap.h b/rts/Map/SMF/SMFReadMap.h
 index a241394c9d650d81d13f57488e78b00df2f86325..e0a10f209b13ad12532b6e4708586463c41e535a 100644
 --- a/rts/Map/SMF/SMFReadMap.h
@@ -626,6 +898,20 @@ index 234908dce399b86a4c7084453e78968087ea8bcd..30696951ded1383852b997b2e08262bf
  
  	union {
  		unsigned char charArray[16];
+diff --git a/rts/Rendering/Common/ModelDrawerData.h b/rts/Rendering/Common/ModelDrawerData.h
+index dff614f0ac87e802497689588da7c3b37c35cabc..0874c44d55c1ef122a31c070e8bdff0eb265a191 100644
+--- a/rts/Rendering/Common/ModelDrawerData.h
++++ b/rts/Rendering/Common/ModelDrawerData.h
+@@ -101,7 +101,9 @@ inline CModelDrawerDataBase<T>::CModelDrawerDataBase(const std::string& ecName,
+ 	: CModelDrawerDataConcept(ecName, ecOrder)
+ 	, mtModelDrawer(mtModelDrawer_)
+ {
++#ifndef HEADLESS // the map grows with the objects there are
+ 	scTransMemAllocMap.reserve(MMA_SIZE0);
++#endif
+ 	for (auto& mr : modelRenderers) { mr.Clear(); }
+ }
+ 
 diff --git a/rts/Rendering/GL/RenderBuffers.h b/rts/Rendering/GL/RenderBuffers.h
 index 22faf54167615893b3e521f5c062c1620949932d..70fa5f135cf4082f315ef04fa09af2393fdfc634 100644
 --- a/rts/Rendering/GL/RenderBuffers.h
@@ -1066,8 +1352,173 @@ index bf9a67e02abb16670be17fcd28bde7441d9558f3..c7083608435ff1b887804482e449f34c
  	spring::mutex poolMutex;
  
  	unsigned int numPoolPieces = 0;
+diff --git a/rts/Rendering/Textures/ImageSize.h b/rts/Rendering/Textures/ImageSize.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..3c989ce1930c638a29c943b620c4ce5921ec2474
+--- /dev/null
++++ b/rts/Rendering/Textures/ImageSize.h
+@@ -0,0 +1,100 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <optional>
++#include <span>
++#include <string_view>
++
++// The size of a picture from the first bytes of its file: headless builds need no pixels.
++// Without an answer the caller decodes the picture.
++namespace ImageSize {
++	using Bytes = std::span<const std::uint8_t>;
++
++	struct Size {
++		int x = 0;
++		int y = 0;
++		bool operator==(const Size&) const = default;
++	};
++
++	// how much of a file to read; a JPEG's size may come after a preview picture
++	inline constexpr std::size_t START_BYTES = 64 * 1024;
++
++	inline int LittleEndian(Bytes b, std::size_t at, int bytes)
++	{
++		std::uint32_t value = 0;
++		for (int i = bytes - 1; i >= 0; --i)
++			value = (value << 8) | b[at + i];
++		return static_cast<int>(value);
++	}
++
++	inline int BigEndian(Bytes b, std::size_t at, int bytes)
++	{
++		std::uint32_t value = 0;
++		for (int i = 0; i < bytes; ++i)
++			value = (value << 8) | b[at + i];
++		return static_cast<int>(value);
++	}
++
++	inline Size OfPng(Bytes b)
++	{
++		if (b.size() < 24 || BigEndian(b, 0, 4) != static_cast<int>(0x89504E47) || BigEndian(b, 12, 4) != 0x49484452)
++			return {};
++		return {BigEndian(b, 16, 4), BigEndian(b, 20, 4)};
++	}
++
++	// a TGA has no magic number, only its name says what it is
++	inline Size OfTga(Bytes b)
++	{
++		if (b.size() < 18)
++			return {};
++		const int type = b[2] & ~8; // 8: run-length encoded
++		if (type < 1 || type > 3)
++			return {};
++		return {LittleEndian(b, 12, 2), LittleEndian(b, 14, 2)};
++	}
++
++	inline Size OfBmp(Bytes b)
++	{
++		if (b.size() < 26 || b[0] != 'B' || b[1] != 'M' || LittleEndian(b, 14, 4) < 40)
++			return {};
++		const int height = LittleEndian(b, 22, 4); // negative: stored from the top
++		return {LittleEndian(b, 18, 4), (height < 0) ? -height : height};
++	}
++
++	inline bool IsJpegFrame(int marker)
++	{
++		return marker >= 0xC0 && marker <= 0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC;
++	}
++
++	inline Size OfJpeg(Bytes b)
++	{
++		if (b.size() < 4 || BigEndian(b, 0, 2) != 0xFFD8)
++			return {};
++		for (std::size_t at = 2; at + 9 <= b.size() && b[at] == 0xFF; at += 2 + BigEndian(b, at + 2, 2)) {
++			if (IsJpegFrame(b[at + 1]))
++				return {BigEndian(b, at + 7, 2), BigEndian(b, at + 5, 2)};
++		}
++		return {};
++	}
++
++	// extension: lower case, without the dot
++	inline std::optional<Size> Of(Bytes start, std::string_view extension)
++	{
++		Size size;
++		if (extension == "png")
++			size = OfPng(start);
++		else if (extension == "tga")
++			size = OfTga(start);
++		else if (extension == "bmp")
++			size = OfBmp(start);
++		else if (extension == "jpg" || extension == "jpeg")
++			size = OfJpeg(start);
++
++		if (size.x <= 0 || size.y <= 0)
++			return std::nullopt;
++		return size;
++	}
++}
+diff --git a/rts/Rendering/Textures/NamedTextures.cpp b/rts/Rendering/Textures/NamedTextures.cpp
+index 3cfe3248e3a8763429bec5b3d1cac9a0d30b40c5..6fc919e2b0fe335767243aa9b4f106715a0f3011 100644
+--- a/rts/Rendering/Textures/NamedTextures.cpp
++++ b/rts/Rendering/Textures/NamedTextures.cpp
+@@ -7,8 +7,11 @@
+ 
+ #include "Rendering/GL/myGL.h"
+ #include "Bitmap.h"
++#include "ImageSize.h"
+ #include "Rendering/GlobalRendering.h"
+ #include "System/type2.h"
++#include "System/FileSystem/FileHandler.h"
++#include "System/FileSystem/FileSystem.h"
+ #include "System/Log/ILog.h"
+ #include "System/Threading/SpringThreading.h"
+ #include "System/UnorderedMap.hpp"
+@@ -225,6 +228,19 @@ namespace CNamedTextures {
+ 			}
+ 		}
+ 
++#ifdef HEADLESS
++		if (const auto size = ImageSize::Of(CFileHandler::ReadStart(filename, ImageSize::START_BYTES), FileSystem::GetExtensionLowerCase(filename))) {
++			TexInfo sizeOnly;
++			sizeOnly.id    = texID;
++			sizeOnly.xsize = resize ? resizeDimensions.x : size->x;
++			sizeOnly.ysize = resize ? resizeDimensions.y : size->y;
++
++			if (genInsert)
++				GenInsertTex(texName, sizeOnly, false, false, true, false);
++			return true;
++		}
++#endif
++
+ 		// get the image
+ 		CBitmap bitmap;
+ 		TexInfo texInfo;
+diff --git a/rts/Rendering/Textures/S3OTextureHandler.cpp b/rts/Rendering/Textures/S3OTextureHandler.cpp
+index 1b5294d58e8b5e4545b338c035efa5b28389326a..352cc7bae976915b7566f54c87d83231e3c1f3c3 100644
+--- a/rts/Rendering/Textures/S3OTextureHandler.cpp
++++ b/rts/Rendering/Textures/S3OTextureHandler.cpp
+@@ -158,6 +158,10 @@ unsigned int CS3OTextureHandler::LoadAndCacheTexture(
+ 
+ 		bitmap = &(iter->second);
+ 
++#ifdef HEADLESS
++		// nothing is drawn: the file is not even opened
++		bitmap->AllocDummy();
++#else
+ 		if (!bitmap->Load(textureName) && !bitmap->Load("unittextures/" + textureName)) {
+ 			if (texNum == 0)
+ 				LOG_L(L_WARNING, "[%s] could not load primary texture \"%s\" from model \"%s\"", __func__, textureName.c_str(), model->name.c_str());
+@@ -170,6 +174,7 @@ unsigned int CS3OTextureHandler::LoadAndCacheTexture(
+ 			bitmap->ReverseYAxis();
+ 		if (invertAlpha)
+ 			bitmap->InvertAlpha();
++#endif
+ 	}
+ 
+ 	const unsigned int texID = preloadCall ? 0 : bitmap->CreateMipMapTexture();
 diff --git a/rts/Rendering/Textures/TextureAtlas.cpp b/rts/Rendering/Textures/TextureAtlas.cpp
-index a5dab62f45720b420b607aedb4c04d1fcfb7532d..fd0cd2ebef4a0f7b3e4c2c3960fd566727c0430a 100644
+index a5dab62f45720b420b607aedb4c04d1fcfb7532d..e53c20d165d4e97ffb4bb941a4ff055fdfec9ea3 100644
 --- a/rts/Rendering/Textures/TextureAtlas.cpp
 +++ b/rts/Rendering/Textures/TextureAtlas.cpp
 @@ -101,7 +101,13 @@ size_t CTextureAtlas::AddTexFromMem(std::string texName, int xsize, int ysize, T
@@ -1084,7 +1535,26 @@ index a5dab62f45720b420b607aedb4c04d1fcfb7532d..fd0cd2ebef4a0f7b3e4c2c3960fd5667
  	return texIdx;
  }
  
-@@ -185,11 +191,13 @@ bool CTextureAtlas::CreateTexture()
+@@ -118,6 +124,10 @@ size_t CTextureAtlas::AddTexFromFile(std::string texName, const std::string& fil
+ 		return (it->second);
+ 	}
+ 
++#ifdef HEADLESS
++	// nothing is drawn: the names are kept, the files not opened
++	return (files[lcFile] = AddTexFromMem(std::move(texName), 1, 1, RGBA32, nullptr));
++#else
+ 	CBitmap bitmap;
+ 	if (!bitmap.Load(file)) {
+ 		bitmap.Alloc(2, 2, 4);
+@@ -129,6 +139,7 @@ size_t CTextureAtlas::AddTexFromFile(std::string texName, const std::string& fil
+ 		throw content_error("Unsupported bitmap format in file " + file);
+ 
+ 	return (files[lcFile] = AddTexFromMem(std::move(texName), bitmap.xsize, bitmap.ysize, RGBA32, bitmap.GetRawMem()));
++#endif
+ }
+ 
+ 
+@@ -185,11 +196,13 @@ bool CTextureAtlas::CreateTexture()
  		return false;
  	}
  
@@ -1098,7 +1568,7 @@ index a5dab62f45720b420b607aedb4c04d1fcfb7532d..fd0cd2ebef4a0f7b3e4c2c3960fd5667
  
  	for (const MemTex& memTex: memTextures) {
  		auto it = atlasAllocator->FindEntry(memTex.names.front());
-@@ -199,13 +207,14 @@ bool CTextureAtlas::CreateTexture()
+@@ -199,13 +212,14 @@ bool CTextureAtlas::CreateTexture()
  			continue;
  
  		auto texCoords = atlasAllocator->GetTexCoordsCntr(it);
@@ -1116,7 +1586,7 @@ index a5dab62f45720b420b607aedb4c04d1fcfb7532d..fd0cd2ebef4a0f7b3e4c2c3960fd5667
  		auto& atlasPage = atlasPages[pixCoords.pageNum];
  
  		for (int y = 0; y < memTex.ysize; ++y) {
-@@ -214,14 +223,17 @@ bool CTextureAtlas::CreateTexture()
+@@ -214,14 +228,17 @@ bool CTextureAtlas::CreateTexture()
  
  			memcpy(dst, src, memTex.xsize * 4);
  		}
@@ -1134,7 +1604,7 @@ index a5dab62f45720b420b607aedb4c04d1fcfb7532d..fd0cd2ebef4a0f7b3e4c2c3960fd5667
  
  	GL::TextureCreationParams tcp {
  		//make function re-entrant
-@@ -236,16 +248,20 @@ bool CTextureAtlas::CreateTexture()
+@@ -236,16 +253,20 @@ bool CTextureAtlas::CreateTexture()
  		atlasTex = std::make_unique<GL::Texture2DArray>(atlasSize, numPages, GL_RGBA8, tcp, true);
  		auto binding = atlasTex->ScopedBind();
  		const auto* atlasTexTyped = static_cast<GL::Texture2DArray*>(atlasTex.get());
@@ -1155,7 +1625,7 @@ index a5dab62f45720b420b607aedb4c04d1fcfb7532d..fd0cd2ebef4a0f7b3e4c2c3960fd5667
  		atlasTexTyped->ProduceMipmaps();
  	}
  
-@@ -311,8 +327,10 @@ void CTextureAtlas::ReloadTextures()
+@@ -311,8 +332,10 @@ void CTextureAtlas::ReloadTextures()
  		memTex.xsize = bitmap.xsize;
  		memTex.ysize = bitmap.ysize;
  		memTex.texType = RGBA32;
@@ -1178,6 +1648,145 @@ index 17bb25500a0c2e120a71430669e79561e138a5d0..1f1b9a5565b25a5a9922918c37245e3f
  		"${CMAKE_CURRENT_SOURCE_DIR}/Path/QTPFS/NodeLayer.cpp"
  		"${CMAKE_CURRENT_SOURCE_DIR}/Path/QTPFS/PathCache.cpp"
  		"${CMAKE_CURRENT_SOURCE_DIR}/Path/QTPFS/PathSearch.cpp"
+diff --git a/rts/Sim/Features/FeatureMemPool.h b/rts/Sim/Features/FeatureMemPool.h
+index dce667c32768383de56ce23d0d144c61804a8f88..c762f4c97e98b460f8e1129f60cc4b3f83c0b04f 100644
+--- a/rts/Sim/Features/FeatureMemPool.h
++++ b/rts/Sim/Features/FeatureMemPool.h
+@@ -10,7 +10,8 @@
+ #if (defined(__x86_64) || defined(__x86_64__) || defined(_M_X64))
+ typedef StaticMemPoolT<MAX_FEATURES, CFeature> FeatureMemPool;
+ #else
+-typedef FixedDynMemPoolT<MAX_FEATURES / 1000, MAX_FEATURES / 32, CFeature> FeatureMemPool;
++// small chunks: a game has a few hundred at its start
++typedef FixedDynMemPoolT<MAX_FEATURES / 125, 125, CFeature> FeatureMemPool;
+ #endif
+ 
+ extern FeatureMemPool featureMemPool;
+diff --git a/rts/Sim/Misc/GroundBlockingObjectMap.cpp b/rts/Sim/Misc/GroundBlockingObjectMap.cpp
+index 3c35bae734a4702f5eaf7d95a1c7857b9fd8092d..d2d2d49beceb592bf7c05d5e7c54d6f3706753ca 100644
+--- a/rts/Sim/Misc/GroundBlockingObjectMap.cpp
++++ b/rts/Sim/Misc/GroundBlockingObjectMap.cpp
+@@ -16,6 +16,7 @@
+ #include "System/Misc/TracyDefs.h"
+ 
+ CGroundBlockingObjectMap groundBlockingObjectMap;
++const CGroundBlockingObjectMap::ArrCell CGroundBlockingObjectMap::emptyCell = {};
+ 
+ CR_BIND_TEMPLATE(CGroundBlockingObjectMap::ArrCell, )
+ CR_REG_METADATA_TEMPLATE(CGroundBlockingObjectMap::ArrCell, (
+@@ -26,7 +27,8 @@ CR_REG_METADATA_TEMPLATE(CGroundBlockingObjectMap::ArrCell, (
+ 
+ CR_BIND(CGroundBlockingObjectMap, )
+ CR_REG_METADATA(CGroundBlockingObjectMap, (
+-	CR_MEMBER(arrCells),
++	CR_MEMBER(numSquares),
++	CR_MEMBER(cellChunks),
+ 	CR_MEMBER(vecCells),
+ 	CR_MEMBER(vecIndcs)
+ ))
+@@ -271,8 +273,8 @@ unsigned int CGroundBlockingObjectMap::CalcChecksum() const
+ 	RECOIL_DETAILED_TRACY_ZONE;
+ 	unsigned int checksum = 666;
+ 
+-	for (unsigned int i = 0; i < arrCells.size(); ++i) {
+-		if (!arrCells[i].Empty())
++	for (unsigned int i = 0; i < numSquares; ++i) {
++		if (!GetArrCell(i).Empty())
+ 			checksum = spring::LiteHash(&i, sizeof(i), checksum);
+ 	}
+ 
+diff --git a/rts/Sim/Misc/GroundBlockingObjectMap.h b/rts/Sim/Misc/GroundBlockingObjectMap.h
+index bc0984e958c4dc004bd73f98d3f3d658912f4b9c..294e7fcf0e2fa82979139dc4d5e54718300f46e7 100644
+--- a/rts/Sim/Misc/GroundBlockingObjectMap.h
++++ b/rts/Sim/Misc/GroundBlockingObjectMap.h
+@@ -72,6 +72,10 @@ private:
+ 	typedef ArrayCell<CSolidObject> ArrCell;
+ 	typedef std::vector<CSolidObject*> VecCell;
+ 
++	// cells next to each other in a row of the map; most of a map never holds an object
++	typedef std::vector<ArrCell> CellChunk;
++	static constexpr uint32_t CHUNK_CELLS = 32;
++
+ public:
+ 	struct BlockingMapCell {
+ 	public:
+@@ -97,8 +101,9 @@ public:
+ 	};
+ 
+ 
+-	void Init(unsigned int numSquares) {
+-		arrCells.resize(numSquares);
++	void Init(unsigned int numMapSquares) {
++		numSquares = numMapSquares;
++		cellChunks.resize((numSquares + CHUNK_CELLS - 1) / CHUNK_CELLS);
+ 		vecCells.reserve(32);
+ 		vecIndcs.reserve(32);
+ 
+@@ -109,8 +114,8 @@ public:
+ 	void Kill() {
+ 		// reuse inner vectors when reloading
+ 		// vecCells.clear();
+-		for (auto& v: arrCells) {
+-			v.Clear();
++		for (auto& v: cellChunks) {
++			v.clear();
+ 		}
+ 		for (auto& v: vecCells) {
+ 			v.clear();
+@@ -151,7 +156,7 @@ public:
+ 	bool GroundBlocked(const float3& pos, const CSolidObject* ignoreObj) const;
+ 
+ 	bool ObjectInCell(unsigned int mapSquare, const CSolidObject* obj) const {
+-		if (mapSquare >= arrCells.size())
++		if (mapSquare >= numSquares)
+ 			return false;
+ 
+ 		const ArrCell& ac = GetArrCell(mapSquare);
+@@ -166,7 +171,7 @@ public:
+ 
+ 	BlockingMapCell GetCellUnsafeConst(const float3& pos) const;
+ 	BlockingMapCell GetCellUnsafeConst(unsigned int mapSquare) const {
+-		assert(mapSquare < arrCells.size());
++		assert(mapSquare < numSquares);
+ 		// avoid vec-cell lookup unless needed
+ 		return {GetArrCell(mapSquare), vecCells.data()};
+ 	}
+@@ -174,16 +179,30 @@ public:
+ private:
+ 	bool CheckYard(const CSolidObject* yardUnit, const YardMapStatus& mask) const;
+ 
+-	const ArrCell& GetArrCell(unsigned int mapSquare) const { return           arrCells[mapSquare]               ; }
+-	      ArrCell& GetArrCell(unsigned int mapSquare)       { return           arrCells[mapSquare]               ; }
+-	const VecCell& GetVecCell(unsigned int mapSquare) const { return vecCells[ arrCells[mapSquare].GetVecIndx() ]; }
+-	      VecCell& GetVecCell(unsigned int mapSquare)       { return vecCells[ arrCells[mapSquare].GetVecIndx() ]; }
++	const ArrCell& GetArrCell(unsigned int mapSquare) const {
++		const CellChunk& chunk = cellChunks[mapSquare / CHUNK_CELLS];
++		return (chunk.empty()? emptyCell: chunk[mapSquare % CHUNK_CELLS]);
++	}
++	// to write to; only the simulation's own thread adds and removes objects
++	ArrCell& GetArrCell(unsigned int mapSquare) {
++		CellChunk& chunk = cellChunks[mapSquare / CHUNK_CELLS];
++
++		if (chunk.empty())
++			chunk.resize(CHUNK_CELLS);
++
++		return chunk[mapSquare % CHUNK_CELLS];
++	}
++	const VecCell& GetVecCell(unsigned int mapSquare) const { return vecCells[ GetArrCell(mapSquare).GetVecIndx() ]; }
++	      VecCell& GetVecCell(unsigned int mapSquare)       { return vecCells[ GetArrCell(mapSquare).GetVecIndx() ]; }
+ 
+ 	bool CellInsertUnique(unsigned int sqr, CSolidObject* o);
+ 	bool CellErase(unsigned int sqr, CSolidObject* o);
+ 
+ private:
+-	std::vector<ArrCell> arrCells;
++	static const ArrCell emptyCell; // what a square of an empty chunk holds
++
++	uint32_t numSquares = 0;
++	std::vector<CellChunk> cellChunks;
+ 	std::vector<VecCell> vecCells;
+ 	std::vector<uint32_t> vecIndcs;
+ };
 diff --git a/rts/Sim/Misc/LosMap.cpp b/rts/Sim/Misc/LosMap.cpp
 index 57cc5d56d9613922d0475e55d398dba07765ac81..be7de2a2c1c7f74f5cd6263474ef1e96e6a8ea3b 100644
 --- a/rts/Sim/Misc/LosMap.cpp
@@ -1437,11 +2046,257 @@ index fd0467538e647a1bb23b2554a04622cf3b210989..e771450781d107048cd62b91f54490da
              }
              tmpNodesStore.reserve(tmpNodeStoreInitialReserve);
              ResetQueue();
+diff --git a/rts/Sim/Projectiles/ProjectileMemPool.h b/rts/Sim/Projectiles/ProjectileMemPool.h
+index 45ebbc9878c87a159d87a9af542ec44283453406..5d01ab30ed7a2d269a40a08f5905049c414b26fe 100644
+--- a/rts/Sim/Projectiles/ProjectileMemPool.h
++++ b/rts/Sim/Projectiles/ProjectileMemPool.h
+@@ -15,7 +15,8 @@ static constexpr size_t PMP_S = AlignUp(sizeof(CStarburstProjectile), PMP_ALIGN)
+ #if (defined(__x86_64) || defined(__x86_64__) || defined(_M_X64))
+ typedef StaticMemPool<MAX_PROJECTILES, PMP_S, PMP_ALIGN> ProjMemPool;
+ #else
+-typedef FixedDynMemPool<PMP_S, MAX_PROJECTILES / 2000, MAX_PROJECTILES / 64, PMP_ALIGN> ProjMemPool;
++// small chunks: a game has a few hundred at its start
++typedef FixedDynMemPool<PMP_S, MAX_PROJECTILES / 250, 250, PMP_ALIGN> ProjMemPool;
+ #endif
+ 
+ extern ProjMemPool projMemPool;
+diff --git a/rts/Sim/Units/UnitMemPool.h b/rts/Sim/Units/UnitMemPool.h
+index 056a748ed32e95493c326365b8354141184956e8..c777f5e7400ccf5dda1ef51136629cd12e558704 100644
+--- a/rts/Sim/Units/UnitMemPool.h
++++ b/rts/Sim/Units/UnitMemPool.h
+@@ -23,7 +23,8 @@ union LargestDerivedFromCUnit {
+ #if (defined(__x86_64) || defined(__x86_64__) || defined(_M_X64))
+ typedef StaticMemPoolT<MAX_UNITS, LargestDerivedFromCUnit> UnitMemPool;
+ #else
+-typedef FixedDynMemPoolT<MAX_UNITS / 1000, MAX_UNITS / 32, LargestDerivedFromCUnit> UnitMemPool;
++// small chunks: a game has a few hundred at its start
++typedef FixedDynMemPoolT<MAX_UNITS / 125, 125, LargestDerivedFromCUnit> UnitMemPool;
+ #endif
+ 
+ extern UnitMemPool unitMemPool;
+diff --git a/rts/Sim/Weapons/WeaponMemPool.h b/rts/Sim/Weapons/WeaponMemPool.h
+index 318af7b8b205f178f557cc5de86f2fe39de5c372..0f6f1881b595199fbd0e7c7563ba109e06634e2b 100644
+--- a/rts/Sim/Weapons/WeaponMemPool.h
++++ b/rts/Sim/Weapons/WeaponMemPool.h
+@@ -16,7 +16,8 @@ static constexpr size_t WMP_A = 8;
+ // NOTE: ~742MB, way too big for 32-bit builds
+ typedef StaticMemPool<MAX_UNITS * MAX_WEAPONS_PER_UNIT, WMP_S, WMP_A> WeaponMemPool;
+ #else
+-typedef FixedDynMemPool<WMP_S, (MAX_UNITS * MAX_WEAPONS_PER_UNIT) / 4000, (MAX_UNITS * MAX_WEAPONS_PER_UNIT) / 256, WMP_A> WeaponMemPool;
++// small chunks: a game has a few hundred at its start
++typedef FixedDynMemPool<WMP_S, (MAX_UNITS * MAX_WEAPONS_PER_UNIT) / 500, 500, WMP_A> WeaponMemPool;
+ #endif
+ 
+ extern WeaponMemPool weaponMemPool;
+diff --git a/rts/System/CMakeLists.txt b/rts/System/CMakeLists.txt
+index b39983694333cd0329a07c6b14f49eab96a25bd7..f8ae4187d0a9d2d8e382804e3b7c3ed12335b72f 100644
+--- a/rts/System/CMakeLists.txt
++++ b/rts/System/CMakeLists.txt
+@@ -102,6 +102,7 @@ make_global_var(sources_engine_System_FileSystem
+ 		"${CMAKE_CURRENT_SOURCE_DIR}/FileSystem/FileFilter.cpp"
+ 		"${CMAKE_CURRENT_SOURCE_DIR}/FileSystem/FileHandler.cpp"
+ 		"${CMAKE_CURRENT_SOURCE_DIR}/FileSystem/FileSystem.cpp"
++		"${CMAKE_CURRENT_SOURCE_DIR}/FileSystem/KnownFolders.cpp"
+ 		"${CMAKE_CURRENT_SOURCE_DIR}/FileSystem/FileSystemInitializer.cpp"
+ 		"${CMAKE_CURRENT_SOURCE_DIR}/FileSystem/GZFileHandler.cpp"
+ 		"${CMAKE_CURRENT_SOURCE_DIR}/FileSystem/Misc.cpp"
+diff --git a/rts/System/FileSystem/ArchiveScanner.cpp b/rts/System/FileSystem/ArchiveScanner.cpp
+index ef176e51405d306e26da2c2a0a76fbfec1c0dab6..15cea7192ecee5fdc0c81a576fc696678ff55fd4 100644
+--- a/rts/System/FileSystem/ArchiveScanner.cpp
++++ b/rts/System/FileSystem/ArchiveScanner.cpp
+@@ -419,7 +419,9 @@ void CArchiveScanner::Clear()
+ 	brokenArchives.clear();
+ 	brokenArchives.reserve(16);
+ 	poolFilesInfo.clear();
++#ifndef HEADLESS // only a scan of a game package fills it
+ 	poolFilesInfo.reserve(32768); //be generous
++#endif
+ 	brokenArchivesIndex.clear();
+ 	brokenArchivesIndex.reserve(16);
+ 	cacheFile.clear();
+diff --git a/rts/System/FileSystem/Archives/CMakeLists.txt b/rts/System/FileSystem/Archives/CMakeLists.txt
+index 51e8d79f4ab6ed60159ea00acdd4e0f4a0e2d00c..658963861004e640bb92a778e629fe8237ff41c1 100644
+--- a/rts/System/FileSystem/Archives/CMakeLists.txt
++++ b/rts/System/FileSystem/Archives/CMakeLists.txt
+@@ -13,6 +13,10 @@ set(archives_sources
+ 	${SOURCE_ROOT}/System/TimeUtil.cpp
+ )
+ 
++if (EMSCRIPTEN)
++	list(APPEND archives_sources GzipFile.cpp ZipFileWindow.cpp)
++endif ()
++
+ # Can't remove definitions per target
+ remove_definitions(-DTHREADPOOL)
+ 
+diff --git a/rts/System/FileSystem/Archives/GzipFile.cpp b/rts/System/FileSystem/Archives/GzipFile.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..6e6f0dc42cada4a817ac0c1089b8e1a1889ad11a
+--- /dev/null
++++ b/rts/System/FileSystem/Archives/GzipFile.cpp
+@@ -0,0 +1,79 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++#include "GzipFile.h"
++
++#include <algorithm>
++
++#include <fcntl.h>
++#include <unistd.h>
++#include <zlib.h>
++
++static bool ReadRawFile(const std::string& path, std::vector<std::uint8_t>& bytes)
++{
++	const int file = open(path.c_str(), O_RDONLY);
++
++	if (file < 0)
++		return false;
++
++	size_t have = 0;
++	ssize_t got = 0;
++
++	// a read that gets less than it asked for has met the end
++	while ((got = read(file, bytes.data() + have, bytes.size() - have)) > 0) {
++		have += got;
++
++		if (have < bytes.size())
++			break;
++
++		bytes.resize(bytes.size() * 2);
++	}
++
++	close(file);
++	bytes.resize(have);
++	return (got >= 0);
++}
++
++static bool IsGzip(const std::uint8_t* bytes, size_t size)
++{
++	return (size >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b);
++}
++
++static int InflateMembers(std::vector<std::uint8_t>& in, std::vector<std::uint8_t>& out)
++{
++	z_stream zs = {};
++	zs.next_in = in.data();
++	zs.avail_in = in.size();
++	zs.next_out = out.data();
++	zs.avail_out = out.size();
++
++	if (inflateInit2(&zs, MAX_WBITS + 16) != Z_OK)
++		return -1;
++
++	int ret = Z_OK;
++
++	do {
++		ret = inflate(&zs, Z_FINISH);
++	} while (ret == Z_STREAM_END && zs.avail_out > 0 && IsGzip(zs.next_in, zs.avail_in) && inflateReset(&zs) == Z_OK);
++
++	const int size = out.size() - zs.avail_out;
++	inflateEnd(&zs);
++
++	// a full buffer is enough, as it is for gzread()
++	return ((ret == Z_STREAM_END || zs.avail_out == 0)? size: -1);
++}
++
++int ReadGzipFile(const std::string& path, std::vector<std::uint8_t>& out)
++{
++	// room for a file that did not get smaller by packing, and one byte to see the end
++	std::vector<std::uint8_t> in(compressBound(out.size()) + 32);
++
++	if (!ReadRawFile(path, in))
++		return -1;
++
++	if (IsGzip(in.data(), in.size()))
++		return InflateMembers(in, out);
++
++	const size_t size = std::min(in.size(), out.size());
++	std::copy_n(in.begin(), size, out.begin());
++	return size;
++}
+diff --git a/rts/System/FileSystem/Archives/GzipFile.h b/rts/System/FileSystem/Archives/GzipFile.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..79c829d56467f76551e14a1916897616ad14b21b
+--- /dev/null
++++ b/rts/System/FileSystem/Archives/GzipFile.h
+@@ -0,0 +1,18 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++#pragma once
++
++#include <cstdint>
++#include <string>
++#include <vector>
++
++/**
++ * Reads the whole file <path> into <out>, whose size is the unpacked file's, as gzread() would: one or
++ * more gzip members are unpacked, any other file is taken as it is.
++ *
++ * The file is read with one call. A read of zlib's own takes about nine (open, seek, reads of 8 kB, the read
++ * that finds the end), each of which a wasm thread has to ask of the thread that keeps the files.
++ *
++ * @return the number of bytes in <out>, or -1 if the file cannot be read or is damaged
++ */
++int ReadGzipFile(const std::string& path, std::vector<std::uint8_t>& out);
+diff --git a/rts/System/FileSystem/Archives/IArchive.cpp b/rts/System/FileSystem/Archives/IArchive.cpp
+index 881b1238871fa51f0c8cffa4f6121d51e503c337..9d87a66ca7a07fd566286ce6dce0276117c5e871 100644
+--- a/rts/System/FileSystem/Archives/IArchive.cpp
++++ b/rts/System/FileSystem/Archives/IArchive.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "IArchive.h"
+ 
++#include <algorithm>
+ #include <cassert>
+ 
+ #include "System/StringUtil.h"
+@@ -35,6 +36,15 @@ bool IArchive::GetFile(const std::string& name, std::vector<std::uint8_t>& buffe
+ 	return true;
+ }
+ 
++bool IArchive::GetFileStart(uint32_t fid, std::vector<std::uint8_t>& buffer, uint32_t size)
++{
++	if (!GetFile(fid, buffer))
++		return false;
++
++	buffer.resize(std::min<size_t>(buffer.size(), size));
++	return true;
++}
++
+ bool IArchive::CalcHash(uint32_t fid, sha512::raw_digest& hash, std::vector<std::uint8_t>& fb)
+ {
+ 	// NOTE: should be possible to avoid a re-read for buffered archives
+diff --git a/rts/System/FileSystem/Archives/IArchive.h b/rts/System/FileSystem/Archives/IArchive.h
+index eaff4364e8e2fd252a1891f3e996199d437c5b40..744cc56a42ff48144406a3cb7bad5ee03b1c57bc 100644
+--- a/rts/System/FileSystem/Archives/IArchive.h
++++ b/rts/System/FileSystem/Archives/IArchive.h
+@@ -102,6 +102,11 @@ public:
+ 		return size;
+ 	}
+ 
++	/**
++	 * Fetches at most the first <size> bytes of a file by its ID.
++	 */
++	virtual bool GetFileStart(uint32_t fid, std::vector<std::uint8_t>& buffer, uint32_t size);
++
+ 	/**
+ 	 * Fetches the name of a file by its ID.
+ 	 */
 diff --git a/rts/System/FileSystem/Archives/PoolArchive.cpp b/rts/System/FileSystem/Archives/PoolArchive.cpp
-index 921f2aecfde4aabab2d99463bb3c79260d0bf700..0c5862db534a1cbea477e1241e52eb06c09aebd3 100644
+index 921f2aecfde4aabab2d99463bb3c79260d0bf700..540213393cf80c07fe01e075c2f36c5313a542e6 100644
 --- a/rts/System/FileSystem/Archives/PoolArchive.cpp
 +++ b/rts/System/FileSystem/Archives/PoolArchive.cpp
-@@ -101,6 +101,38 @@ CPoolArchive::CPoolArchive(const std::string& name)
+@@ -1,6 +1,9 @@
+ /* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
+ 
+ #include "PoolArchive.h"
++#ifdef __EMSCRIPTEN__
++#include "GzipFile.h"
++#endif
+ 
+ #include <algorithm>
+ #include <stdexcept>
+@@ -101,6 +104,38 @@ CPoolArchive::CPoolArchive(const std::string& name)
  	gzclose(in);
  }
  
@@ -1480,8 +2335,69 @@ index 921f2aecfde4aabab2d99463bb3c79260d0bf700..0c5862db534a1cbea477e1241e52eb06
  CPoolArchive::~CPoolArchive()
  {
  	const std::string& archiveFile = GetArchiveFile();
+@@ -162,9 +197,10 @@ bool CPoolArchive::CalcHash(uint32_t fid, sha512::raw_digest& hash, std::vector<
+ 
+ 	const FileData& fd = files[fid];
+ 
+-	// pool-entry hashes are not calculated until GetFileImpl, must check JIT
++	// pool-entry hashes are not calculated until asked for: a file that is only read needs none
+ 	if (fd.shasum == sha512::NULL_RAW_DIGEST)
+-		GetFileImpl(fid, fb);
++		if (GetFileImpl(fid, fb) == 1)
++			sha512::calc_digest(fb.data(), fb.size(), files[fid].shasum.data());
+ 
+ 	hash = fd.shasum;
+ 	return (fd.shasum != sha512::NULL_RAW_DIGEST);
+@@ -205,6 +241,22 @@ std::string CPoolArchive::GetPoolFilePath(const std::string& poolRootDir, const
+ 	return GetPoolFilePath(poolRootDir, GetPoolFileName(md5Sum));
+ }
+ 
++bool CPoolArchive::GetFileStart(uint32_t fid, std::vector<std::uint8_t>& buffer, uint32_t size)
++{
++	assert(IsFileId(fid));
++
++	auto scopedSemAcq = AcquireSemaphoreScoped();
++	gzFile in = gzopen(GetPoolFilePath(poolRootDir, files[fid].md5sum).c_str(), "rb");
++
++	if (in == nullptr)
++		return false;
++
++	buffer.resize(std::min(files[fid].size, size));
++	const bool complete = (gzread(in, buffer.data(), buffer.size()) == static_cast<int>(buffer.size()));
++	gzclose(in);
++	return complete;
++}
++
+ int CPoolArchive::GetFileImpl(uint32_t fid, std::vector<std::uint8_t>& buffer)
+ {
+ 	assert(IsFileId(fid));
+@@ -221,6 +273,9 @@ int CPoolArchive::GetFileImpl(uint32_t fid, std::vector<std::uint8_t>& buffer)
+ 	buffer.resize(f.size);
+ 
+ 	const auto GzRead = [&f, &path, &buffer](bool report) -> int {
++#ifdef __EMSCRIPTEN__
++		return ReadGzipFile(path, buffer);
++#else
+ 		gzFile in = gzopen(path.c_str(), "rb");
+ 
+ 		if (in == nullptr)
+@@ -239,6 +294,7 @@ int CPoolArchive::GetFileImpl(uint32_t fid, std::vector<std::uint8_t>& buffer)
+ 		gzclose(in);
+ 
+ 		return bytesRead;
++#endif
+ 	};
+ 
+ 	int bytesRead = Z_ERRNO;
+@@ -267,6 +323,5 @@ int CPoolArchive::GetFileImpl(uint32_t fid, std::vector<std::uint8_t>& buffer)
+ 		LOG_L(L_WARNING, "[PoolArchive::%s] could read file \"%s\" only after %d tries", __func__, path.c_str(), readTry);
+ 	}
+ 
+-	sha512::calc_digest(buffer.data(), buffer.size(), f.shasum.data());
+ 	return 1;
+ }
 diff --git a/rts/System/FileSystem/Archives/PoolArchive.h b/rts/System/FileSystem/Archives/PoolArchive.h
-index ffed70b1241b15ddd53863aea2a9064801d114c3..60f83e718a01527710f96803aac0c12562237c32 100644
+index ffed70b1241b15ddd53863aea2a9064801d114c3..9b7e38d140a2d46b3f2003462ba5bf82d6189d16 100644
 --- a/rts/System/FileSystem/Archives/PoolArchive.h
 +++ b/rts/System/FileSystem/Archives/PoolArchive.h
 @@ -6,6 +6,8 @@
@@ -1493,9 +2409,11 @@ index ffed70b1241b15ddd53863aea2a9064801d114c3..60f83e718a01527710f96803aac0c125
  
  #include "IArchiveFactory.h"
  #include "BufferedArchive.h"
-@@ -88,6 +90,9 @@ public:
+@@ -87,7 +89,11 @@ public:
+ 	const std::string& FileName(uint32_t fid) const override;
  	int32_t FileSize(uint32_t fid) const override;
  	SFileInfo FileInfo(uint32_t fid) const override;
++	bool GetFileStart(uint32_t fid, std::vector<std::uint8_t>& buffer, uint32_t size) override;
  	bool CalcHash(uint32_t fid, sha512::raw_digest& hash, std::vector<std::uint8_t>& fb) override;
 +	/// the checksums of the files, for a snapshot to leave out: ReadSums reads them again
 +	std::vector<std::span<std::uint8_t>> Sums();
@@ -1504,7 +2422,7 @@ index ffed70b1241b15ddd53863aea2a9064801d114c3..60f83e718a01527710f96803aac0c125
  	static std::string GetPoolFileName(const std::array<uint8_t, 16>& md5Sum);
  	static std::string GetPoolFilePath(const std::string& poolRootDir, const std::string& poolFile);
 diff --git a/rts/System/FileSystem/Archives/SevenZipArchive.cpp b/rts/System/FileSystem/Archives/SevenZipArchive.cpp
-index d59947700671a87d0901c6a1a61e04ac159f54d0..7ec693f904f26815ec670f75ac7bfbef32999320 100644
+index d59947700671a87d0901c6a1a61e04ac159f54d0..2e2549b5ae5e0372f358e99cb72d664a4df71cc1 100644
 --- a/rts/System/FileSystem/Archives/SevenZipArchive.cpp
 +++ b/rts/System/FileSystem/Archives/SevenZipArchive.cpp
 @@ -172,6 +172,24 @@ CSevenZipArchive::CSevenZipArchive(const std::string& name)
@@ -1532,11 +2450,109 @@ index d59947700671a87d0901c6a1a61e04ac159f54d0..7ec693f904f26815ec670f75ac7bfbef
  CSevenZipArchive::~CSevenZipArchive()
  {
  	std::scoped_lock lck(archiveLock); //not needed?
+@@ -198,6 +216,40 @@ CSevenZipArchive::~CSevenZipArchive()
+ 	}
+ }
+ 
++std::span<const std::uint8_t> CSevenZipArchive::Extract(uint32_t fid, uint32_t tnum)
++{
++	if (!perThreadData[tnum])
++		OpenArchive(tnum);
++
++	auto& [archiveStream, db, lookStream, blockIndex, outBufferSize, outBuffer] = *perThreadData[tnum];
++
++	size_t offset = 0;
++	size_t outSizeProcessed = 0;
++
++	if (auto res = SzArEx_Extract(&db, &lookStream.vt, fileEntries[fid].fp, &blockIndex, &outBuffer, &outBufferSize, &offset, &outSizeProcessed, &allocImp, &allocTempImp); res != SZ_OK) {
++		LOG_L(L_ERROR, "[%s] error opening \"%s\": %s", __func__, archiveFile.c_str(), GetErrorStr(res));
++		return {};
++	}
++
++	return {outBuffer + offset, outSizeProcessed};
++}
++
++// an unpacked block is kept for the next file in it; a block of one file has none
++void CSevenZipArchive::FreeFinishedBlock(uint32_t tnum)
++{
++	auto& data = *perThreadData[tnum];
++
++	if (data.outBuffer == nullptr || data.blockIndex >= data.db.db.NumFolders)
++		return;
++	if (data.db.FolderToFile[data.blockIndex + 1] - data.db.FolderToFile[data.blockIndex] > 1)
++		return;
++
++	IAlloc_Free(&allocImp, data.outBuffer);
++	data.outBuffer = nullptr;
++	data.outBufferSize = 0;
++	data.blockIndex = 0xFFFFFFFF;
++}
++
+ int CSevenZipArchive::GetFileImpl(uint32_t fid, std::vector<std::uint8_t>& buffer)
+ {
+ 	assert(IsFileId(fid));
+@@ -207,29 +259,30 @@ int CSevenZipArchive::GetFileImpl(uint32_t fid, std::vector<std::uint8_t>& buffe
+ 	assert(!considerSolid || tnum == 0);
+ 	assert(tnum < parallelAccessNum);
+ 
+-	if (!perThreadData[tnum])
+-		OpenArchive(tnum);
++	const auto file = Extract(fid, tnum);
++	const bool extracted = (file.data() != nullptr || fileEntries[fid].size == 0);
+ 
+-	auto& db            = perThreadData[tnum]->db;
+-	auto& lookStream    = perThreadData[tnum]->lookStream;
+-	auto& outBuffer     = perThreadData[tnum]->outBuffer;
+-	auto& blockIndex    = perThreadData[tnum]->blockIndex;
+-	auto& outBufferSize = perThreadData[tnum]->outBufferSize;
++	if (extracted)
++		buffer.assign(file.begin(), file.end());
+ 
+-	size_t offset = 0;
+-	size_t outSizeProcessed = 0;
++	FreeFinishedBlock(tnum);
++	return extracted;
++}
+ 
+-	if (auto res = SzArEx_Extract(&db, &lookStream.vt, fileEntries[fid].fp, &blockIndex, &outBuffer, &outBufferSize, &offset, &outSizeProcessed, &allocImp, &allocTempImp); res != SZ_OK) {
+-		LOG_L(L_ERROR, "[%s] error opening \"%s\": %s", __func__, archiveFile.c_str(), GetErrorStr(res));
+-		return 0;
+-	}
++// hashes the unpacked block in place, without a copy of the file
++bool CSevenZipArchive::CalcHash(uint32_t fid, sha512::raw_digest& hash, std::vector<std::uint8_t>& fb)
++{
++	assert(IsFileId(fid));
+ 
++	auto scopedSemAcq = AcquireSemaphoreScoped();
++	const auto tnum = afi.AcquireScoped();
++	const auto file = Extract(fid, tnum);
+ 
+-	buffer.resize(outSizeProcessed);
+-	if (outSizeProcessed > 0) {
+-		memcpy(buffer.data(), reinterpret_cast<char*>(outBuffer) + offset, outSizeProcessed);
+-	}
+-	return 1;
++	if (!file.empty())
++		sha512::calc_digest(file.data(), file.size(), hash.data());
++
++	FreeFinishedBlock(tnum);
++	return !file.empty();
+ }
+ 
+ const std::string& CSevenZipArchive::FileName(uint32_t fid) const
 diff --git a/rts/System/FileSystem/Archives/SevenZipArchive.h b/rts/System/FileSystem/Archives/SevenZipArchive.h
-index b346e6b1f13edaff01b117cb7b3badec124d8b86..e55af3f200b34fb8d95042cbb3e605fe8a840630 100644
+index b346e6b1f13edaff01b117cb7b3badec124d8b86..f01651a9416b17859c17d6383e15bf457629ca60 100644
 --- a/rts/System/FileSystem/Archives/SevenZipArchive.h
 +++ b/rts/System/FileSystem/Archives/SevenZipArchive.h
-@@ -38,6 +38,9 @@ public:
+@@ -8,6 +8,7 @@
+ #include <string>
+ #include <optional>
+ #include <bitset>
++#include <span>
+ 
+ #include <7z.h>
+ #include <7zFile.h>
+@@ -38,6 +39,9 @@ public:
  	CSevenZipArchive(const std::string& name);
  	virtual ~CSevenZipArchive();
  
@@ -1546,8 +2562,345 @@ index b346e6b1f13edaff01b117cb7b3badec124d8b86..e55af3f200b34fb8d95042cbb3e605fe
  	int GetType() const override { return ARCHIVE_TYPE_SD7; }
  
  	bool IsOpen() override { return isOpen.any(); }
+@@ -46,11 +50,15 @@ public:
+ 	const std::string& FileName(uint32_t fid) const override;
+ 	int32_t FileSize(uint32_t fid) const override;
+ 	SFileInfo FileInfo(uint32_t fid) const override;
++	bool CalcHash(uint32_t fid, sha512::raw_digest& hash, std::vector<std::uint8_t>& fb) override;
+ 
+ 	bool CheckForSolid() const override { return considerSolid; }
+ protected:
+ 	int GetFileImpl(uint32_t fid, std::vector<std::uint8_t>& buffer) override;
+ private:
++	std::span<const std::uint8_t> Extract(uint32_t fid, uint32_t tnum);
++	void FreeFinishedBlock(uint32_t tnum);
++
+ 	static constexpr int MAX_THREADS = 32;
+ 
+ 	Recoil::AtomicFirstIndex<uint32_t> afi;
+diff --git a/rts/System/FileSystem/Archives/ZipArchive.cpp b/rts/System/FileSystem/Archives/ZipArchive.cpp
+index e7b13e3e7908511e6af11e83942693aebbfa5f37..807b88bd101bfef6219877f14c0cac15610d6fc0 100644
+--- a/rts/System/FileSystem/Archives/ZipArchive.cpp
++++ b/rts/System/FileSystem/Archives/ZipArchive.cpp
+@@ -1,6 +1,10 @@
+ /* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
+ 
+ #include "ZipArchive.h"
++#ifdef __EMSCRIPTEN__
++#include "ZipFileWindow.h"
++#define unzOpen OpenZipWithWindow
++#endif
+ 
+ #include <algorithm>
+ #include <stdexcept>
+diff --git a/rts/System/FileSystem/Archives/ZipFileWindow.cpp b/rts/System/FileSystem/Archives/ZipFileWindow.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..7ce4c05ecbc56cf4db620c3e87d31db96c42d57f
+--- /dev/null
++++ b/rts/System/FileSystem/Archives/ZipFileWindow.cpp
+@@ -0,0 +1,99 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++#include "ZipFileWindow.h"
++
++#include <algorithm>
++#include <array>
++#include <cstdint>
++#include <cstring>
++
++#include <fcntl.h>
++#include <unistd.h>
++
++namespace {
++	struct ZipFile {
++		int file = -1;
++		std::int64_t size = 0;
++		std::int64_t pos = 0;
++
++		std::int64_t windowStart = 0;
++		std::int64_t windowSize = 0;
++		std::array<std::uint8_t, 64 * 1024> window;
++	};
++
++	bool FillWindow(ZipFile& zip)
++	{
++		zip.windowStart = zip.pos;
++		zip.windowSize = std::max<std::int64_t>(0, pread(zip.file, zip.window.data(), zip.window.size(), zip.pos));
++		return (zip.windowSize > 0);
++	}
++
++	voidpf Open(voidpf, const void* path, int)
++	{
++		const int file = open(static_cast<const char*>(path), O_RDONLY);
++
++		if (file < 0)
++			return nullptr;
++
++		auto* zip = new ZipFile();
++		zip->file = file;
++		zip->size = lseek(file, 0, SEEK_END);
++		return zip;
++	}
++
++	uLong Read(voidpf, voidpf stream, void* buf, uLong size)
++	{
++		auto& zip = *static_cast<ZipFile*>(stream);
++		uLong done = 0;
++
++		while (done < size) {
++			const std::int64_t skip = zip.pos - zip.windowStart;
++
++			if ((skip < 0 || skip >= zip.windowSize) && !FillWindow(zip))
++				break;
++
++			const std::int64_t from = zip.pos - zip.windowStart;
++			const std::int64_t count = std::min<std::int64_t>(size - done, zip.windowSize - from);
++
++			std::memcpy(static_cast<std::uint8_t*>(buf) + done, zip.window.data() + from, count);
++			zip.pos += count;
++			done += count;
++		}
++
++		return done;
++	}
++
++	uLong Write(voidpf, voidpf, const void*, uLong) { return 0; }
++
++	ZPOS64_T Tell(voidpf, voidpf stream) { return static_cast<ZipFile*>(stream)->pos; }
++
++	long Seek(voidpf, voidpf stream, ZPOS64_T offset, int origin)
++	{
++		auto& zip = *static_cast<ZipFile*>(stream);
++
++		switch (origin) {
++			case ZLIB_FILEFUNC_SEEK_SET: { zip.pos = offset; } break;
++			case ZLIB_FILEFUNC_SEEK_CUR: { zip.pos += offset; } break;
++			case ZLIB_FILEFUNC_SEEK_END: { zip.pos = zip.size + offset; } break;
++			default: return -1;
++		}
++
++		return 0;
++	}
++
++	int Close(voidpf, voidpf stream)
++	{
++		auto* zip = static_cast<ZipFile*>(stream);
++		const int ret = close(zip->file);
++		delete zip;
++		return ret;
++	}
++
++	int Error(voidpf, voidpf) { return 0; }
++}
++
++unzFile OpenZipWithWindow(const char* path)
++{
++	zlib_filefunc64_def functions = {Open, Read, Write, Tell, Seek, Close, Error, nullptr};
++	return unzOpen2_64(path, &functions);
++}
+diff --git a/rts/System/FileSystem/Archives/ZipFileWindow.h b/rts/System/FileSystem/Archives/ZipFileWindow.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..f2aa5c8c1cdbbc946888456c40b0bbb08866e5d9
+--- /dev/null
++++ b/rts/System/FileSystem/Archives/ZipFileWindow.h
+@@ -0,0 +1,11 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++#pragma once
++
++#include "minizip/unzip.h"
++
++/**
++ * unzOpen(), but the archive is read through a window of 64 kB. minizip reads a few bytes at a time and
++ * seeks before each read, which empties the C library's own buffer: a directory of 700 files took 1,000 reads.
++ */
++unzFile OpenZipWithWindow(const char* path);
+diff --git a/rts/System/FileSystem/DataDirsAccess.cpp b/rts/System/FileSystem/DataDirsAccess.cpp
+index 0cbe1dc4e9aebd3e52ddc2750b27693d2435a3ec..fe4999aa00b3e6aee7272daca5db829abaab7e6c 100644
+--- a/rts/System/FileSystem/DataDirsAccess.cpp
++++ b/rts/System/FileSystem/DataDirsAccess.cpp
+@@ -5,6 +5,7 @@
+ #include "FileHandler.h"
+ #include "FileQueryFlags.h"
+ #include "FileSystem.h"
++#include "KnownFolders.h"
+ 
+ #include <cassert>
+ #include <string>
+@@ -60,6 +61,10 @@ std::string DataDirsAccess::LocateFileInternal(const std::string& file) const
+ 	const std::vector<DataDir>& datadirs = dataDirLocater.GetDataDirs();
+ 	for (const DataDir& d: datadirs) {
+ 		const std::string fn(d.path + file);
++#ifdef __EMSCRIPTEN__ // each question to the file system is one to another thread
++		if (!knownFolders.HasFolderOf(fn))
++			continue;
++#endif
+ 		// does the file exist, and is it readable?
+ 		if (FileSystem::IsReadableFile(fn)) {
+ 			return fn;
+diff --git a/rts/System/FileSystem/FileHandler.cpp b/rts/System/FileSystem/FileHandler.cpp
+index bfe5dd3b6c8fce98740720acdd0e9c8bc8106a39..b9bcd7e16dd3d9de22da5264bcadbb3b6e4c8baa 100644
+--- a/rts/System/FileSystem/FileHandler.cpp
++++ b/rts/System/FileSystem/FileHandler.cpp
+@@ -139,6 +139,22 @@ void CFileHandler::Close()
+ 
+ /******************************************************************************/
+ 
++std::vector<std::uint8_t> CFileHandler::ReadStart(const std::string& filePath, uint32_t size, const std::string& modes)
++{
++#ifndef TOOLS
++	for (char c: modes) {
++		if (c == SPRING_VFS_RAW[0] && FileSystem::FileExists(dataDirsAccess.LocateFile(filePath)))
++			return {};
++
++		std::vector<std::uint8_t> start;
++		const CVFSHandler::Section section = CVFSHandler::GetModeSection(c);
++		if ((section != CVFSHandler::Section::Error) && vfsHandler->LoadFileStart(StringToLower(filePath), start, size, section))
++			return start;
++	}
++#endif
++	return {};
++}
++
+ bool CFileHandler::FileExists(const std::string& filePath, const std::string& modes)
+ {
+ 	for (char c: modes) {
+diff --git a/rts/System/FileSystem/FileHandler.h b/rts/System/FileSystem/FileHandler.h
+index f07ceb9dd3239a9f7ce8e93f11504648adb9333d..8f25c54b6e400167f8e8a3fdc7f525b1fb5d7ae3 100644
+--- a/rts/System/FileSystem/FileHandler.h
++++ b/rts/System/FileSystem/FileHandler.h
+@@ -34,6 +34,11 @@ public:
+ 	int ReadString(void* buf, int length); //< stops after the first 0 char
+ 	void Seek(int pos, std::ios_base::seekdir where = std::ios_base::beg);
+ 
++	/**
++	 * At most the first <size> bytes of a file in the VFS, without unpacking the rest.
++	 * Nothing for a file on the disk, or one that cannot be read.
++	 */
++	static std::vector<std::uint8_t> ReadStart(const std::string& filePath, uint32_t size, const std::string& modes = SPRING_VFS_RAW_FIRST);
+ 	static bool FileExists(const std::string& filePath, const std::string& modes);
+ 	// true if any of TryReadFrom{RawFS,PWD,VFS} succeed
+ 	bool FileExists() const { return (fileSize >= 0); }
+diff --git a/rts/System/FileSystem/FileSystem.cpp b/rts/System/FileSystem/FileSystem.cpp
+index eab41e42636d90f013cf80719bee70f57f051202..19efe156e670a717bb5003c959982fad04d76506 100644
+--- a/rts/System/FileSystem/FileSystem.cpp
++++ b/rts/System/FileSystem/FileSystem.cpp
+@@ -5,6 +5,7 @@
+   */
+ 
+ #include "FileSystem.h"
++#include "KnownFolders.h"
+ 
+ #include <cassert>
+ #include <sys/stat.h>
+@@ -371,6 +372,9 @@ bool FileSystem::MkDir(const std::string& dirStr)
+ 
+ 	std::error_code ec;
+ 	fs::create_directory(dir, ec);
++#ifdef __EMSCRIPTEN__
++	knownFolders.Forget();
++#endif
+ 	if (ec) {
+ 		LOG_L(L_WARNING, "[FSA::%s] error '%s' creating directory '%s'", __func__, ec.message().c_str(), dirStr.c_str());
+ 		return false;
+@@ -827,6 +831,9 @@ bool FileSystem::CreateDirectory(const std::string& dirStr)
+ 
+ 	std::error_code ec;
+ 	fs::create_directories(dir, ec);
++#ifdef __EMSCRIPTEN__
++	knownFolders.Forget();
++#endif
+ 	if (ec) {
+ 		LOG_L(L_WARNING, "[FS::%s] error '%s' creating directory '%s'", __func__, ec.message().c_str(), dirStr.c_str());
+ 		return false;
+diff --git a/rts/System/FileSystem/KnownFolders.cpp b/rts/System/FileSystem/KnownFolders.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..9ea88a7ef6667f3c01bde7dda3cbfdeef298783d
+--- /dev/null
++++ b/rts/System/FileSystem/KnownFolders.cpp
+@@ -0,0 +1,24 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++#include "KnownFolders.h"
++
++#include "FileSystem.h"
++
++KnownFolders knownFolders;
++
++bool KnownFolders::HasFolderOf(const std::string& path)
++{
++	const std::string folder = path.substr(0, path.rfind('/') + 1);
++	std::scoped_lock lock(mutex);
++
++	if (const auto it = exists.find(folder); it != exists.end())
++		return it->second;
++
++	return (exists[folder] = folder.empty() || FileSystem::DirExists(folder));
++}
++
++void KnownFolders::Forget()
++{
++	std::scoped_lock lock(mutex);
++	exists.clear();
++}
+diff --git a/rts/System/FileSystem/KnownFolders.h b/rts/System/FileSystem/KnownFolders.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..89cc0e0f6cbbe3db917c34bccbbcf911248bc020
+--- /dev/null
++++ b/rts/System/FileSystem/KnownFolders.h
+@@ -0,0 +1,27 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++#pragma once
++
++#include <mutex>
++#include <string>
++
++#include "System/UnorderedMap.hpp"
++
++/**
++ * Remembers which folders exist, so that a file in a folder that does not is not looked for. The game's
++ * files are looked for in every data folder before the archives, which has next to none of their folders.
++ *
++ * Only for a file system that nobody else changes. The engine's own new folders are told with Forget().
++ */
++class KnownFolders {
++public:
++	/// whether the folder of <path> exists
++	bool HasFolderOf(const std::string& path);
++	void Forget();
++
++private:
++	std::mutex mutex;
++	spring::unordered_map<std::string, bool> exists;
++};
++
++extern KnownFolders knownFolders;
+diff --git a/rts/System/FileSystem/VFSHandler.cpp b/rts/System/FileSystem/VFSHandler.cpp
+index 5c138bffa34dc22a98ac00c0aa392d7f3907fb88..4a7267148a98940cebe83d72258022f2366f8148 100644
+--- a/rts/System/FileSystem/VFSHandler.cpp
++++ b/rts/System/FileSystem/VFSHandler.cpp
+@@ -456,6 +456,18 @@ int CVFSHandler::LoadFile(const std::string& filePath, std::vector<std::uint8_t>
+ 	return (fileData.ar->GetFile(normalizedPath, buffer));
+ }
+ 
++bool CVFSHandler::LoadFileStart(const std::string& filePath, std::vector<std::uint8_t>& buffer, uint32_t size, Section section)
++{
++	const std::string& normalizedPath = GetNormalizedPath(filePath);
++	const FileData& fileData = GetFileData(normalizedPath, section);
++
++	if (fileData.ar == nullptr)
++		return false;
++
++	const uint32_t fid = fileData.ar->FindFile(normalizedPath);
++	return (fileData.ar->IsFileId(fid) && fileData.ar->GetFileStart(fid, buffer, size));
++}
++
+ int CVFSHandler::FileExists(const std::string& filePath, Section section)
+ {
+ 	LOG_L(L_DEBUG, "[%s::%s<this=%p>(filePath=\"%s\", section=%d)]", vfsName, __func__, this, filePath.c_str(), section);
 diff --git a/rts/System/FileSystem/VFSHandler.h b/rts/System/FileSystem/VFSHandler.h
-index 56252a426a9736d3f326ee58e6f7f6d4d816e01f..3b66f10f93316e228bae1da5fab06d79c51854f4 100644
+index 56252a426a9736d3f326ee58e6f7f6d4d816e01f..e8bf711f0d085d485ff88631b6e0cc9b50222750 100644
 --- a/rts/System/FileSystem/VFSHandler.h
 +++ b/rts/System/FileSystem/VFSHandler.h
 @@ -96,6 +96,14 @@ public:
@@ -1565,6 +2918,33 @@ index 56252a426a9736d3f326ee58e6f7f6d4d816e01f..3b66f10f93316e228bae1da5fab06d79
  	/**
  	 * Reads the contents of a file from within the VFS.
  	 * @param filePath raw file path, for example "maps/myMap.smf",
+@@ -104,6 +112,12 @@ public:
+ 	 */
+ 	int LoadFile(const std::string& filePath, std::vector<std::uint8_t>& buffer, Section section);
+ 
++	/**
++	 * Reads at most the first <size> bytes of a file from within the VFS.
++	 * @return whether the file exists in the VFS and was successfully read
++	 */
++	bool LoadFileStart(const std::string& filePath, std::vector<std::uint8_t>& buffer, uint32_t size, Section section);
++
+ 
+ 	/**
+ 	 * Returns all the files in the given (virtual) directory without the
+diff --git a/rts/System/LoadSave/DemoRecorder.cpp b/rts/System/LoadSave/DemoRecorder.cpp
+index 55e3781e2b2eb9e68b720da3957b89b021f9d808..872388ec36230c109d760cd5382759ef2165d55b 100644
+--- a/rts/System/LoadSave/DemoRecorder.cpp
++++ b/rts/System/LoadSave/DemoRecorder.cpp
+@@ -63,7 +63,9 @@ CDemoRecorder::~CDemoRecorder()
+ void CDemoRecorder::SetStream()
+ {
+ 	demoStreams[isServerDemo].clear();
++#ifndef HEADLESS // the stream grows with the demo
+ 	demoStreams[isServerDemo].reserve(8 * 1024 * 1024);
++#endif
+ }
+ 
+ void CDemoRecorder::SetFileHeader()
 diff --git a/rts/System/Main.cpp b/rts/System/Main.cpp
 index 0ef31d883b96deacb0f84a353e16bb983090583c..233bb4fc67a5747a5e2a41ec62e83a0432be546b 100644
 --- a/rts/System/Main.cpp
@@ -1789,10 +3169,10 @@ index 0000000000000000000000000000000000000000..4692382fefd9877bf6bb960ddcf15ccb
 +#endif
 diff --git a/rts/System/Platform/Wasm/Snapshot.cpp b/rts/System/Platform/Wasm/Snapshot.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e84b37961f33006878c74d3ff2de0d4ddd8b4874
+index 0000000000000000000000000000000000000000..9af511ece5289b5af50507f804f9ffc65a233c65
 --- /dev/null
 +++ b/rts/System/Platform/Wasm/Snapshot.cpp
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,192 @@
 +/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
 +
 +// Linear memory holds everything of the engine but its threads: each has a stack pointer and call
@@ -1828,6 +3208,7 @@ index 0000000000000000000000000000000000000000..e84b37961f33006878c74d3ff2de0d4d
 +#include "SnapshotThreads.h"
 +#include "System/Config/ConfigHandler.h"
 +#include "System/Config/ConfigSource.h"
++#include "System/FileSystem/KnownFolders.h"
 +#include "System/Misc/SpringTime.h"
 +#include "System/Platform/Watchdog.h"
 +#include "System/SpringApp.h"
@@ -1912,6 +3293,7 @@ index 0000000000000000000000000000000000000000..e84b37961f33006878c74d3ff2de0d4d
 +		gameServer->RenewGameID();
 +
 +	recoil_memory_keep_clean(0);
++	knownFolders.Forget(); // the page has written files meanwhile, LuaUI's among them
 +	StartThreads();
 +	SnapshotContents::BringBack();
 +	LoadUI();
@@ -2383,6 +3765,52 @@ index 5c9f5abc6c83e161db7bb263d99d499cbfd49a8d..1d344b5dfa2e46c6587b49757c466666
  			Watchdog::ClearTimer(WDT_MAIN);
  			input.PushEvents();
  
+diff --git a/rts/System/Sync/SyncChecker.h b/rts/System/Sync/SyncChecker.h
+index 3fb996c262a7e3ec70361224edc56ac0abdd1914..c707e5f56c8892cfaf68ed3187f02e7296fdacf2 100644
+--- a/rts/System/Sync/SyncChecker.h
++++ b/rts/System/Sync/SyncChecker.h
+@@ -8,7 +8,7 @@
+ #include <cassert>
+ #include <array>
+ 
+-static constexpr size_t MAX_SYNC_HISTORY = 2500000; // 10MB, ~= 10 seconds of typical midgame
++static constexpr size_t MAX_SYNC_HISTORY = 250000; // 1MB, ~= 1 second of typical midgame
+ static constexpr size_t MAX_SYNC_HISTORY_FRAMES = 1000;
+ 
+ /**
+diff --git a/rts/System/creg/SerializeLuaState.cpp b/rts/System/creg/SerializeLuaState.cpp
+index 65b7d7c3e98af7531031333418263817a80820ee..9a060bf2629562ff7711b406460340fecdd1461c 100644
+--- a/rts/System/creg/SerializeLuaState.cpp
++++ b/rts/System/creg/SerializeLuaState.cpp
+@@ -1114,15 +1114,23 @@ void SerializeLuaThread(creg::ISerializer* s, lua_State** L)
+ 	s->SerializeObjectPtr((void**)(L), creg_lua_State::StaticClass());
+ }
+ 
++static bool IsBetterName(const std::string& name, const std::string& than)
++{
++	return (name.size() != than.size()) ? (name.size() < than.size()) : (name < than);
++}
++
+ void RegisterCFunction(const char* name, lua_CFunction f)
+ {
+ 	assert((nameToFunc.find(std::string(name)) == nameToFunc.end()) || (nameToFunc[name] == f));
+-	nameToFunc[name] = f;
+ 
+-	// if the function is already registered under a different name, that's no problem, pick the
+-	// shorter one
+-	if (funcToName.find(f) == funcToName.end() || funcToName[f].size() > strlen(name))
+-		funcToName[f] = name;
++	// a function is reachable under many names; keep one, the same whatever order they come in
++	std::string& kept = funcToName[f];
++	if (!kept.empty() && !IsBetterName(name, kept))
++		return;
++
++	nameToFunc.erase(kept);
++	nameToFunc[name] = f;
++	kept = name;
+ }
+ 
+ constexpr int MAX_REC_DEPTH = 7;
 diff --git a/rts/build/cmake/Wasm/RecoilWasm.cmake b/rts/build/cmake/Wasm/RecoilWasm.cmake
 index 5112005ee0dbaa912b6b800f7e4c717fb96e50c0..3636aa12dde86ad6a5fed936df4a4f7ca4695078 100644
 --- a/rts/build/cmake/Wasm/RecoilWasm.cmake
@@ -2467,14 +3895,121 @@ index 5112005ee0dbaa912b6b800f7e4c717fb96e50c0..3636aa12dde86ad6a5fed936df4a4f7c
 +	set_property(TARGET engine-headless APPEND PROPERTY LINK_DEPENDS "${RECOIL_WASM_PLATFORM_DIR}/Snapshot.js")
 +endfunction()
 +cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL recoil_wasm_snapshot)
+diff --git a/rts/lib/lua/src/ltablib.cpp b/rts/lib/lua/src/ltablib.cpp
+index b6d9cb4ac74d7ada27bfa1d429114a16758d257a..542bf0e930a718243848e4e439d2878a71551d5d 100644
+--- a/rts/lib/lua/src/ltablib.cpp
++++ b/rts/lib/lua/src/ltablib.cpp
+@@ -6,6 +6,7 @@
+ 
+ 
+ #include <stddef.h>
++#include <string.h>
+ 
+ #define ltablib_c
+ #define LUA_LIB
+@@ -14,6 +15,12 @@
+ 
+ #include "lauxlib.h"
+ #include "lualib.h"
++#include "lgc.h"
++#include "lobject.h"
++#include "lstate.h"
++#include "lstring.h"
++#include "lvm.h"
++#include "lzio.h"
+ 
+ 
+ #define aux_getn(L,n)	(luaL_checktype(L, n, LUA_TTABLE), luaL_getn(L, n))
+@@ -132,31 +139,51 @@ static int tremove (lua_State *L) {
+ }
+ 
+ 
+-static void addfield (lua_State *L, luaL_Buffer *b, int i) {
++/* SPRING: collects the pieces in the state's own buffer, as the .. operator does. A luaL_Buffer
++** joins them in rounds and leaves a string per round, several times the result, to the collector.
++** Nothing here may start a collection: one could shrink the buffer. */
++static void addpiece (lua_State *L, Mbuffer *b, const char *s, size_t l) {
++  if (l > luaZ_sizebuffer(b) - luaZ_bufflen(b)) {
++    const size_t needed = luaZ_bufflen(b) + l;
++    const size_t doubled = 2 * luaZ_sizebuffer(b);
++    const size_t size = (needed > doubled) ? needed : doubled;
++    luaZ_resizebuffer(L, b, size);
++  }
++  if (l > 0) memcpy(luaZ_buffer(b) + luaZ_bufflen(b), s, l);
++  luaZ_bufflen(b) += l;
++}
++
++
++static void addfield (lua_State *L, Mbuffer *b, int i) {
+   lua_rawgeti(L, 1, i);
+   if (!lua_isstring(L, -1))
+     luaL_error(L, "invalid value (%s) at index %d in table for "
+                   LUA_QL("concat"), luaL_typename(L, -1), i);
+-    luaL_addvalue(b);
++  if (ttisnumber(L->top - 1)) luaV_tostring(L, L->top - 1);
++  addpiece(L, b, svalue(L->top - 1), tsvalue(L->top - 1)->len);
++  lua_pop(L, 1);
+ }
+ 
+ 
+ static int tconcat (lua_State *L) {
+-  luaL_Buffer b;
+   size_t lsep;
+   int i, last;
+   const char *sep = luaL_optlstring(L, 2, "", &lsep);
+   luaL_checktype(L, 1, LUA_TTABLE);
+   i = luaL_optint(L, 3, 1);
+   last = luaL_opt(L, luaL_checkint, 4, luaL_getn(L, 1));
+-  luaL_buffinit(L, &b);
++  lua_settop(L, 2);
++  Mbuffer *b = &G(L)->buff;
++  luaZ_resetbuffer(b);
+   for (; i < last; i++) {
+-    addfield(L, &b, i);
+-    luaL_addlstring(&b, sep, lsep);
++    addfield(L, b, i);
++    addpiece(L, b, sep, lsep);
+   }
+   if (i == last)  /* add last value (if interval was not empty) */
+-    addfield(L, &b, i);
+-  luaL_pushresult(&b);
++    addfield(L, b, i);
++  setsvalue2s(L, L->top, luaS_newlstr(L, luaZ_buffer(b), luaZ_bufflen(b)));
++  L->top++;
++  luaC_checkGC(L);
+   return 1;
+ }
+ 
 diff --git a/test/CMakeLists.txt b/test/CMakeLists.txt
-index 61ed08519a1b7cea48129d880d7fca1f4d2d4d1e..543375b75d8b87a7724d46063759fde2d7cc75e6 100644
+index 61ed08519a1b7cea48129d880d7fca1f4d2d4d1e..7bd0a7aaba00c3c1aee3a77043a57856a0cb722d 100644
 --- a/test/CMakeLists.txt
 +++ b/test/CMakeLists.txt
-@@ -299,6 +299,16 @@ endif()
+@@ -299,11 +299,44 @@ endif()
  	spring_test_compile_fail(testBitwiseEnum_fail3 ${test_src} "-DTEST3")
  
  
++################################################################################
++### ImageSize
++	set(test_name ImageSize)
++	set(test_src
++			"${CMAKE_CURRENT_SOURCE_DIR}/engine/Rendering/testImageSize.cpp"
++			${test_Common_sources}
++		)
++	add_spring_test(${test_name} "${test_src}" "" "")
++
++################################################################################
++### ArchiveReads
++if (UNIX)
++	set(test_name ArchiveReads)
++	set(test_src
++			"${ENGINE_SOURCE_DIR}/System/FileSystem/Archives/GzipFile.cpp"
++			"${ENGINE_SOURCE_DIR}/System/FileSystem/Archives/ZipFileWindow.cpp"
++			"${CMAKE_CURRENT_SOURCE_DIR}/engine/System/FileSystem/TestArchiveReads.cpp"
++			${test_Common_sources}
++		)
++	add_spring_test(${test_name} "${test_src}" "${SPRING_MINIZIP_LIBRARY};ZLIB::ZLIB" "")
++endif (UNIX)
++
 +################################################################################
 +### LeftOut
 +	set(test_name LeftOut)
@@ -2488,6 +4023,364 @@ index 61ed08519a1b7cea48129d880d7fca1f4d2d4d1e..543375b75d8b87a7724d46063759fde2
  ################################################################################
  ### FileSystem
  	set(test_name FileSystem)
+ 	set(test_src
+ 			"${ENGINE_SOURCE_DIR}/System/FileSystem/FileSystem.cpp"
++			"${ENGINE_SOURCE_DIR}/System/FileSystem/KnownFolders.cpp"
+ 			"${ENGINE_SOURCE_DIR}/System/Platform/Misc.cpp"
+ 			"${ENGINE_SOURCE_DIR}/System/CRC.cpp"
+ 			"${ENGINE_SOURCE_DIR}/System/TimeUtil.cpp"
+@@ -532,6 +565,34 @@ endif()
+ 		)
+ 	add_spring_test(${test_name} "${test_src}" "${test_libs}" "")
+ 
++################################################################################
++### LuaTableConcat
++	set(test_name LuaTableConcat)
++	set(test_src
++			"${CMAKE_CURRENT_SOURCE_DIR}/engine/Lua/testTableConcat.cpp"
++			"${ENGINE_SOURCE_DIR}/Lua/LuaMemPool.cpp"
++			"${ENGINE_SOURCE_DIR}/System/Misc/SpringTime.cpp"
++			${sources_engine_System_Threading}
++			${test_Common_sources}
++		)
++	set(test_libs
++			lua
++			headlessStubs
++			smmalloc
++		)
++	add_spring_test(${test_name} "${test_src}" "${test_libs}" "-DNOT_USING_CREG")
++	target_include_directories(test_${test_name} PRIVATE ${ENGINE_SOURCE_DIR}/lib/)
++	target_include_directories(test_${test_name} PRIVATE ${ENGINE_SOURCE_DIR}/lib/lua/include)
++
++################################################################################
++### LuaGarbageCollectCtrl
++	set(test_name LuaGarbageCollectCtrl)
++	set(test_src
++			"${CMAKE_CURRENT_SOURCE_DIR}/engine/Lua/testGarbageCollectCtrl.cpp"
++			${test_Common_sources}
++		)
++	add_spring_test(${test_name} "${test_src}" "" "")
++
+ ################################################################################
+ ### SerializeLuaState
+ 	set(test_name SerializeLuaState)
+diff --git a/test/engine/Lua/testGarbageCollectCtrl.cpp b/test/engine/Lua/testGarbageCollectCtrl.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..b625e0f4940e9269442f677bd4642e899b72b4aa
+--- /dev/null
++++ b/test/engine/Lua/testGarbageCollectCtrl.cpp
+@@ -0,0 +1,32 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++#include "Lua/LuaGarbageCollectCtrl.h"
++
++#include <catch_amalgamated.hpp>
++
++static constexpr int MB = 1024;
++
++TEST_CASE("a cycle is due once the footprint has grown by half")
++{
++	SLuaGarbageCollectCtrl ctrl;
++	ctrl.CycleEnded(20 * MB);
++	CHECK_FALSE(ctrl.CycleDue(29 * MB));
++	CHECK(ctrl.CycleDue(31 * MB));
++}
++
++TEST_CASE("a small state may grow by 4 MB")
++{
++	SLuaGarbageCollectCtrl ctrl;
++	ctrl.CycleEnded(1 * MB);
++	CHECK_FALSE(ctrl.CycleDue(4 * MB));
++	CHECK(ctrl.CycleDue(6 * MB));
++}
++
++TEST_CASE("a cycle that began is due until it ends")
++{
++	SLuaGarbageCollectCtrl ctrl;
++	CHECK(ctrl.CycleDue(20 * MB));
++	CHECK(ctrl.CycleDue(10 * MB));
++	ctrl.CycleEnded(10 * MB);
++	CHECK_FALSE(ctrl.CycleDue(10 * MB));
++}
+diff --git a/test/engine/Lua/testTableConcat.cpp b/test/engine/Lua/testTableConcat.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..c73b9e8298072ac8e34b353dc5f08f8c41e9ac92
+--- /dev/null
++++ b/test/engine/Lua/testTableConcat.cpp
+@@ -0,0 +1,52 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++#include <string>
++
++#include "LuaInclude.h"
++
++#include <catch_amalgamated.hpp>
++
++namespace {
++	struct State {
++		State(): L(luaL_newstate()) {
++			LUA_OPEN_LIB(L, luaopen_base);
++			LUA_OPEN_LIB(L, luaopen_table);
++		}
++		~State() { lua_close(L); }
++
++		// the result of an expression, or the error it raised
++		std::string Run(const std::string& expression) {
++			if (luaL_loadstring(L, ("return " + expression).c_str()) == 0)
++				lua_pcall(L, 0, 1, 0);
++			const std::string result(lua_tostring(L, -1), lua_strlen(L, -1));
++			lua_pop(L, 1);
++			return result;
++		}
++
++		lua_State* L;
++	};
++}
++
++TEST_CASE("table.concat joins strings and numbers")
++{
++	State state;
++	CHECK(state.Run("table.concat({})") == "");
++	CHECK(state.Run("table.concat({'a'}, ', ')") == "a");
++	CHECK(state.Run("table.concat({'a', 1, 0.5, ''}, ', ')") == "a, 1, 0.5, ");
++	CHECK(state.Run("table.concat({'a', 'b', 'c', 'd'}, 7, 2, 3)") == "b7c");
++}
++
++TEST_CASE("table.concat names the value it cannot join")
++{
++	State state;
++	CHECK(state.Run("table.concat({'a', {}}, ' ')").find("invalid value (table) at index 2") != std::string::npos);
++}
++
++TEST_CASE("table.concat leaves little more than its result to the collector")
++{
++	State state;
++	REQUIRE(luaL_dostring(state.L, "t = {}; for i = 1, 60000 do t[i] = 'ten letters' end; collectgarbage('stop')") == 0);
++	const int before = lua_gc(state.L, LUA_GCCOUNT, 0); // KB
++	CHECK(state.Run("#table.concat(t)") == "660000");
++	CHECK(lua_gc(state.L, LUA_GCCOUNT, 0) - before < 3 * 660); // the result and the buffer, which is reused
++}
+diff --git a/test/engine/Rendering/testImageSize.cpp b/test/engine/Rendering/testImageSize.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..3ef49a6385ccb341ec08e2b65aeae48badfd1541
+--- /dev/null
++++ b/test/engine/Rendering/testImageSize.cpp
+@@ -0,0 +1,44 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++#include <vector>
++
++#include "Rendering/Textures/ImageSize.h"
++
++#include <catch_amalgamated.hpp>
++
++using ImageSize::Size;
++using File = std::vector<std::uint8_t>;
++
++TEST_CASE("PNG")
++{
++	const File png = {0x89, 'P', 'N', 'G', 13, 10, 26, 10, 0, 0, 0, 13, 'I', 'H', 'D', 'R', 0, 0, 1, 0, 0, 0, 0, 64};
++	CHECK(ImageSize::Of(png, "png") == Size{256, 64});
++}
++
++TEST_CASE("TGA")
++{
++	const File tga = {0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 16, 0, 32, 8};
++	CHECK(ImageSize::Of(tga, "tga") == Size{512, 16});
++}
++
++TEST_CASE("BMP stored from the top")
++{
++	File bmp(26, 0);
++	bmp[0] = 'B'; bmp[1] = 'M'; bmp[14] = 40; bmp[18] = 32;
++	bmp[22] = 0xF0; bmp[23] = bmp[24] = bmp[25] = 0xFF; // -16
++	CHECK(ImageSize::Of(bmp, "bmp") == Size{32, 16});
++}
++
++TEST_CASE("JPEG with a segment before its frame")
++{
++	const File jpg = {0xFF, 0xD8, 0xFF, 0xE0, 0, 4, 1, 2, 0xFF, 0xC2, 0, 17, 8, 0, 100, 0, 200};
++	CHECK(ImageSize::Of(jpg, "jpg") == Size{200, 100});
++}
++
++TEST_CASE("No size")
++{
++	CHECK_FALSE(ImageSize::Of(File{}, "png"));
++	CHECK_FALSE(ImageSize::Of(File(64, 0), "tga"));
++	CHECK_FALSE(ImageSize::Of(File{0xFF, 0xD8, 0xFF, 0xE1, 0xFF, 0xFF, 0, 0, 0, 0, 0}, "jpg")); // the frame is further on
++	CHECK_FALSE(ImageSize::Of(File(64, 1), "dds"));
++}
+diff --git a/test/engine/System/FileSystem/TestArchiveReads.cpp b/test/engine/System/FileSystem/TestArchiveReads.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..5205fa5ddf02af4a245ef59f7981b9d82a3ce799
+--- /dev/null
++++ b/test/engine/System/FileSystem/TestArchiveReads.cpp
+@@ -0,0 +1,131 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <string>
++#include <vector>
++
++#include <unistd.h>
++#include <zlib.h>
++
++#include "minizip/zip.h"
++#include "System/FileSystem/Archives/GzipFile.h"
++#include "System/FileSystem/Archives/ZipFileWindow.h"
++
++#include <catch_amalgamated.hpp>
++
++using Bytes = std::vector<std::uint8_t>;
++
++namespace {
++	struct TempFile {
++		char path[32] = "/tmp/archive-reads-XXXXXX";
++		TempFile() { close(mkstemp(path)); }
++		~TempFile() { unlink(path); }
++	};
++
++	Bytes MakeBytes(size_t size)
++	{
++		Bytes bytes(size);
++		std::uint32_t x = 1;
++		for (auto& b: bytes)
++			b = (x = x * 1664525 + 1013904223) >> 24;
++		return bytes;
++	}
++
++	void AddGzipMember(const char* path, const Bytes& bytes)
++	{
++		gzFile file = gzopen(path, "ab");
++		gzwrite(file, bytes.data(), bytes.size());
++		gzclose(file);
++	}
++
++	void AddRaw(const char* path, const Bytes& bytes)
++	{
++		FILE* file = fopen(path, "ab");
++		fwrite(bytes.data(), 1, bytes.size(), file);
++		fclose(file);
++	}
++
++	Bytes ReadGzip(const char* path, size_t size)
++	{
++		Bytes out(size);
++		const int got = ReadGzipFile(path, out);
++		REQUIRE(got == int(size));
++		return out;
++	}
++
++	void MakeZip(const char* path, const std::vector<Bytes>& files)
++	{
++		zipFile zip = zipOpen(path, APPEND_STATUS_CREATE);
++		for (size_t i = 0; i < files.size(); ++i) {
++			zipOpenNewFileInZip(zip, std::to_string(i).c_str(), nullptr, nullptr, 0, nullptr, 0, nullptr, Z_DEFLATED, 6);
++			zipWriteInFileInZip(zip, files[i].data(), files[i].size());
++			zipCloseFileInZip(zip);
++		}
++		zipClose(zip, nullptr);
++	}
++
++	Bytes ReadFromZip(unzFile zip, const std::string& name, size_t size)
++	{
++		Bytes out(size);
++		REQUIRE(unzLocateFile(zip, name.c_str(), 1) == UNZ_OK);
++		REQUIRE(unzOpenCurrentFile(zip) == UNZ_OK);
++		CHECK(unzReadCurrentFile(zip, out.data(), out.size()) == int(size));
++		CHECK(unzCloseCurrentFile(zip) == UNZ_OK);
++		return out;
++	}
++}
++
++TEST_CASE("A gzip file is unpacked")
++{
++	const Bytes bytes = MakeBytes(300'000);
++	TempFile file;
++	AddGzipMember(file.path, bytes);
++	CHECK(ReadGzip(file.path, bytes.size()) == bytes);
++}
++
++TEST_CASE("A gzip file of two members is one file")
++{
++	TempFile file;
++	AddGzipMember(file.path, {1, 2});
++	AddGzipMember(file.path, {3});
++	CHECK(ReadGzip(file.path, 3) == Bytes{1, 2, 3});
++}
++
++TEST_CASE("A file that is not packed is taken as it is")
++{
++	const Bytes bytes = MakeBytes(1000);
++	TempFile file;
++	AddRaw(file.path, bytes);
++	CHECK(ReadGzip(file.path, bytes.size()) == bytes);
++}
++
++TEST_CASE("A missing or a cut gzip file is an error")
++{
++	Bytes out(1000);
++	CHECK(ReadGzipFile("/nowhere/file.gz", out) == -1);
++
++	TempFile file;
++	AddGzipMember(file.path, MakeBytes(1000));
++	REQUIRE(truncate(file.path, 500) == 0);
++	CHECK(ReadGzipFile(file.path, out) == -1);
++}
++
++TEST_CASE("Files of a zip archive larger than the window are read in any order")
++{
++	const std::vector<Bytes> files = {MakeBytes(200'000), MakeBytes(10), MakeBytes(70'000)};
++	TempFile file;
++	MakeZip(file.path, files);
++
++	unzFile zip = OpenZipWithWindow(file.path);
++	REQUIRE(zip != nullptr);
++	for (const int i: {2, 0, 1, 0})
++		CHECK(ReadFromZip(zip, std::to_string(i), files[i].size()) == files[i]);
++	unzClose(zip);
++}
++
++TEST_CASE("A missing zip archive is not opened")
++{
++	CHECK(OpenZipWithWindow("/nowhere/file.zip") == nullptr);
++}
+diff --git a/test/engine/System/FileSystem/TestFileSystem.cpp b/test/engine/System/FileSystem/TestFileSystem.cpp
+index 6a1f4c477857bddfbff2e590338642b4e1126e43..5f4077d71021f3693d96d05ee4f61d971ff8bb4d 100644
+--- a/test/engine/System/FileSystem/TestFileSystem.cpp
++++ b/test/engine/System/FileSystem/TestFileSystem.cpp
+@@ -10,6 +10,7 @@
+ // needs to be included after catch
+ #include "System/FileSystem/FileSystem.h"
+ #include "System/FileSystem/FileQueryFlags.h"
++#include "System/FileSystem/KnownFolders.h"
+ 
+ namespace {
+ 	struct PrepareFileSystem {
+@@ -347,4 +348,19 @@ TEST_CASE("FindFiles - matches are relative to the data dir")
+ 	FileSystem::DeleteFile("findDir/b.lua");
+ 	FileSystem::DeleteFile("findDir/sub");
+ 	FileSystem::DeleteFile("findDir");
+-}
+\ No newline at end of file
++}
++
++TEST_CASE("KnownFolders")
++{
++	PrepareFileSystem pfs;
++	KnownFolders folders;
++
++	CHECK(folders.HasFolderOf("testFile.txt"));
++	CHECK(folders.HasFolderOf("testDir/missing.txt"));
++	CHECK_FALSE(folders.HasFolderOf("testDir/new/file.txt"));
++
++	FileSystem::CreateDirectory("testDir/new");
++	folders.Forget();
++	CHECK(folders.HasFolderOf("testDir/new/file.txt"));
++	FileSystem::DeleteFile("testDir/new");
++}
 diff --git a/test/engine/System/Platform/testLeftOut.cpp b/test/engine/System/Platform/testLeftOut.cpp
 new file mode 100644
 index 0000000000000000000000000000000000000000..101b23a59d998eb08094e2dbeb282c4a5b2928f7

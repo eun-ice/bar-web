@@ -31,6 +31,20 @@ The rows without "always" are behind `HEADLESS`: a full engine compiles upstream
 | L16 | `rts/Lua/LuaHandleSynced.cpp` | Lua's C functions get no names for saved games | about 5 MB in all, and 25 ms for each of the two Lua states; a headless engine saves no games |
 | L17 | new `rts/System/Platform/Wasm/CleanMemory.*`, `RecoilWasm.cmake` | in a load for a snapshot, memory is cleared as it is freed | a snapshot would carry what loading left behind, textures' pixels among it |
 | L18 | new `rts/System/Platform/Wasm/SnapshotContents.*`, `LeftOut.h`, and small functions in `Map/`, `Sim/Path/QTPFS/`, `System/FileSystem/` | a snapshot leaves out what the engine makes again in less time than its download takes: Lua's garbage, the map's heights and all that follows from them, the crossing points of the path nodes, the names of the pool's files | each is made again at once when the snapshot is taken and compared. What comes out otherwise is kept as a copy |
+| L19 | `rts/System/FileSystem/Archives/GzipFile.*`, `PoolArchive.cpp` | in the browser: a pool file is read with one call | zlib makes nine, each of them a call to another thread |
+| L20 | `rts/System/FileSystem/Archives/ZipFileWindow.*`, `ZipArchive.cpp` | in the browser: zip archives are read through a window of 64 KB | the same |
+| L21 | `rts/System/FileSystem/KnownFolders.*`, `FileSystem.cpp`, `DataDirsAccess.cpp` | in the browser: no file is looked for in a folder that does not exist | most of the load's lookups miss |
+| L22 | `PoolArchive.cpp`, `IArchive.*`, `VFSHandler.*`, `ArchiveScanner.cpp` | a pool file is hashed when its hash is asked for, and nothing is reserved for the hashes | only few are asked for |
+| L23 | `rts/Rendering/Textures/`: `S3OTextureHandler.cpp`, `TextureAtlas.cpp`, `NamedTextures.cpp`, new `ImageSize.h` | the models' and the atlases' textures are not opened. Of a named texture the first bytes are read, for its size | nothing draws them. Atlas entries are 1 x 1 |
+| L24 | `rts/Map/SMF/SMFReadMap.cpp` | the ground's extra textures, the splat normals among them, are not read | the page reads the map file itself |
+| L25 | `rts/Map/ReadMap.cpp`, `SMFReadMap.cpp` | one set of ground normals | only unsynced Lua can tell, on ground that changed out of sight |
+| L26 | `rts/System/FileSystem/Archives/SevenZipArchive.*` | files are hashed in place, and an unpacked block is freed once its files are read | a whole map was in memory twice at the load's peak |
+| L27 | `rts/Rendering/Common/ModelDrawerData.h`, `rts/System/LoadSave/DemoRecorder.cpp`, `rts/System/Sync/SyncChecker.h` | no reserves for the drawers and the demo, a sync history of 1 MB in place of 10 | about 31 MB on wasm32 |
+| L28 | `rts/System/creg/SerializeLuaState.cpp` | one name is kept for each Lua C function | a function is reachable under many |
+| L29 | `rts/lib/lua/src/ltablib.cpp` | `table.concat` makes one string | the strings between were garbage, about 80 MB at the peak |
+| L30 | `rts/Lua/`: the garbage collector's control | Lua's garbage is collected once a state has grown by half | it was skipped at random, by the share of a limit of gigabytes, which left many times the live data |
+| L31 | `rts/Sim/`: the pools of units, features, weapons and projectiles, `rts/Map/`: the map damage's | the pools grow in smaller chunks, and as they are needed | the first chunk was far larger than a duel needs. Same order of ids |
+| L32 | `rts/Sim/Misc/GroundBlockingObjectMap.*` | cells only where objects have stood | most of a map stays empty |
 
 ## Memory log
 
