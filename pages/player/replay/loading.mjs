@@ -77,6 +77,7 @@ export function createModel(start, { steps = STEPS, stages = STAGES } = {}) {
     startedAt: null,
     plan: null,
     expected: 0, // bytes of the whole load, once its plan is known
+    ahead: undefined, // of them, those that came before the start (outbox.mjs)
     lost: false, // the connection, as the workers' last word has it (line.mjs)
     samples: [],
     progress: null,
@@ -123,8 +124,14 @@ function totals(model) {
   for (const p of model.batches.values()) for (const key of SUMMED) sum[key] += p[key] ?? 0;
   sum.doneFiles = [...model.batches.values()].reduce((n, p) => n + (p.downloadedFiles ?? 0), 0);
   // an estimate may fall short
-  sum.plannedBytes = Math.max(sum.plannedBytes, sum.receivedBytes, model.expected);
+  sum.plannedBytes = Math.max(sum.plannedBytes, sum.receivedBytes);
   return sum;
+}
+
+// The same, with what the plan says is still to come.
+function wholeLoad(model) {
+  const sum = totals(model);
+  return { ...sum, plannedBytes: Math.max(sum.plannedBytes, model.expected) };
 }
 
 // Until the plan names the whole load its size is not known: the first files are a small part.
@@ -144,9 +151,10 @@ function roughly(ms) {
 function timeLeft(model, t, now) {
   const elapsed = now - model.startedAt;
   const left = t.plannedBytes - t.receivedBytes;
-  const told = t.receivedBytes >= ETA_MIN_SHARE * t.plannedBytes && elapsed >= ETA_MIN_MS;
+  const came = t.receivedBytes - (model.ahead ?? 0);
+  const told = came >= ETA_MIN_SHARE * t.plannedBytes && elapsed >= ETA_MIN_MS;
   if (!model.plan || !told || left <= 0) return null;
-  const ms = (left * elapsed) / t.receivedBytes;
+  const ms = (left * elapsed) / came;
   return `about ${roughly(ms)} left`;
 }
 
@@ -166,7 +174,7 @@ const isComing = (p) => !p.finished && p.plannedFiles > p.downloadedFiles;
 function downloadLines(model, now) {
   const shown = model.step === "download" || model.step === "load-engine" || inEngine(model);
   if (!shown || ![...model.batches.values()].some(isComing)) return [];
-  const t = totals(model);
+  const t = wholeLoad(model);
   return [receivedLine(model, t), speedLine(model, t, now)];
 }
 
@@ -223,7 +231,7 @@ export function snapshot(model, now) {
 
 // How much has come of what the engine waits for, and of what comes while it loads.
 function sharesOf(model) {
-  const { receivedBytes, plannedBytes } = totals(model);
+  const { receivedBytes, plannedBytes } = wholeLoad(model);
   const models = model.batches.get(MODELS_BATCH) ?? {};
   const later = models.plannedBytes ?? model.plan?.backgroundBytes ?? 0;
   const laterCame = models.receivedBytes ?? 0;
@@ -293,6 +301,7 @@ export function receive(model, data, now) {
   }
   if (data.plan) lines.push(receivePlan(model, data.plan));
   if (data.progress) receiveProgress(model, data.progress, now);
+  if (data.ahead) lines.push(receiveAhead(model, now));
   if (data.error) {
     const { error, step = model.step, file, reason } = data;
     model.error = { step, file, error, reason };
@@ -302,11 +311,19 @@ export function receive(model, data, now) {
   return lines;
 }
 
-// Its bytes come on top of what the batches before it planned.
+// Its bytes come on top of what the batches before it planned. A second plan, of a load begun anew,
+// takes the place of the first: it names what is still missing.
 function receivePlan(model, plan) {
   model.plan = plan;
   model.expected = totals(model).plannedBytes + (plan.bytes ?? 0);
   return `${planText(plan)}, about ${megabytes(model.expected)} MB to download in all`;
+}
+
+// What came before the start tells nothing of the speed.
+function receiveAhead(model, now) {
+  model.ahead = totals(model).receivedBytes;
+  model.samples = [{ at: now, bytes: model.ahead }];
+  return `${megabytes(model.ahead)} MB of it came before the start`;
 }
 
 function receiveProgress(model, progress, now) {
@@ -379,10 +396,11 @@ export function createLoading({
     history: () => ({ lines, count }),
     // Each step's time so far, in milliseconds.
     spent: () => spentBy(model, clock()),
-    // The bytes the load downloaded and the ones it found stored already.
+    // The bytes the load downloaded, those of them that came before the start (undefined where
+    // nothing is fetched ahead), and the ones it found stored already.
     bytes: () => {
       const t = totals(model);
-      return { received: t.receivedBytes, reused: t.reusedBytes };
+      return { received: t.receivedBytes, reused: t.reusedBytes, ahead: model.ahead };
     },
     receive(data) {
       for (const line of data.log ?? []) {

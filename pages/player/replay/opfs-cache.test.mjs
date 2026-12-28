@@ -207,6 +207,18 @@ const storedAt = (dir, path) => {
   return parent.files.get(parts.at(-1));
 };
 
+test("a signal ends the call and its downloads, and the finished files stay", async () => {
+  const dir = fakeDirectory();
+  silent = new Set([`/${files[0].path}`]);
+  const control = new AbortController();
+  const synced = sync(dir, files, { signal: control.signal });
+  setTimeout(() => control.abort(), 50);
+  await assert.rejects(synced);
+  silent = new Set();
+  await assert.rejects(sync(dir, files, { signal: control.signal }));
+  assert.equal((await sync(dir, files)).downloadedFiles, 1);
+});
+
 test("an empty file at the final name is replaced", async () => {
   const dir = fakeDirectory();
   await sync(dir, singles);

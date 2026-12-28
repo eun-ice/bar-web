@@ -94,7 +94,10 @@ test("a part of a file is asked for by its range, and an answer with other bytes
       const [from, last] = headers.range.slice("bytes=".length).split("-").map(Number);
       return new Response("abcdefgh".slice(from, last + 1), { status });
     };
-  assert.deepEqual(await fetchPart("/m", 2, 5, host(206)), new TextEncoder().encode("cde"));
-  await assert.rejects(fetchPart("/m", 2, 5, host(200)), /no part 2-5/);
-  await assert.rejects(fetchPart("/m", 6, 12, host(206)), /no part 6-12/);
+  assert.deepEqual(
+    await fetchPart("/m", 2, 5, { fetchFn: host(206) }),
+    new TextEncoder().encode("cde"),
+  );
+  await assert.rejects(fetchPart("/m", 2, 5, { fetchFn: host(200) }), /no part 2-5/);
+  await assert.rejects(fetchPart("/m", 6, 12, { fetchFn: host(206) }), /no part 6-12/);
 });

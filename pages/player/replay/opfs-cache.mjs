@@ -454,7 +454,7 @@ export const LARGE_AT_ONCE = 4;
 // Entries: {path, url, size?, stamp?, md5?, byStamp?, counted?} (`counted`: its bytes are in an
 // earlier call's numbers). onPhase("verify-files" | "download").
 // A file that cannot be downloaded ends the call with a LoadError (download.mjs) and stops the
-// others; the finished ones stay.
+// others; the finished ones stay. So does `signal`.
 export async function syncFiles(
   dir,
   entries,
@@ -467,6 +467,7 @@ export async function syncFiles(
     line = createLine(limits),
     full = false,
     fetchFn = fetch,
+    signal,
   } = {},
 ) {
   const started = performance.now();
@@ -483,7 +484,7 @@ export async function syncFiles(
   onPhase("download");
   onProgress(stats); // the plan, before the first byte
   try {
-    await downloadAll(missing, run, concurrency);
+    await downloadAll(missing, run, { concurrency, signal });
   } finally {
     await writer.flush(); // also the files downloaded before a failure
   }
@@ -492,8 +493,10 @@ export async function syncFiles(
   return { ...stats, seconds: (performance.now() - started) / 1000 };
 }
 
-async function downloadAll(missing, run, concurrency) {
+async function downloadAll(missing, run, { concurrency, signal }) {
+  signal?.throwIfAborted();
   const stop = new AbortController();
+  signal?.addEventListener("abort", () => stop.abort(), { signal: stop.signal });
   const large = limiter(LARGE_AT_ONCE);
   const fetchOrStop = (entry, options) => {
     const start = () => fetchOne(entry, { ...run, signal: stop.signal }, options);

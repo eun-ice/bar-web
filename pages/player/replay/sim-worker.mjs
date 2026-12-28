@@ -16,6 +16,9 @@
 //   defaultSettings  engine settings the manifest's own override key by key
 //   memoryCensus   true: count the workers this worker makes (memory/census.mjs)
 //   warm           true: only download what such a run would, answer {done: {warmed}}
+//   ahead          true: fetch what a run needs until its map shows, and wait. The next such message
+//                  is another choice, the first without it the run, which takes over what has come and
+//                  what is under way (content-ahead.mjs). Nothing is told before the run (outbox.mjs).
 // Messages to the page: {phase}, {log: [lines]}, {progress}, {line: "lost" | "back"} (line.mjs),
 // {done: result}, {error, step, file, reason} (load-error.mjs), {news: port}, on which the
 // helper tells its downloads, {mapStored: true} once the map's whole archive is there, and {engine: {memory, renderInterface, gameFiles}} once the engine
@@ -42,6 +45,7 @@ import { boundSocket, hostRoom } from "../spectate/worker/room-host.mjs";
 import { ARCHIVE_MTIME } from "./archive-cache.mjs";
 import { backgroundMode, backgroundPlan } from "./background-plan.mjs";
 import { createBlockCache } from "./block-cache.mjs";
+import { createContentAhead } from "./content-ahead.mjs";
 import * as engineFs from "./engine-fs.mjs";
 import { EngineLogFilter } from "./engine-log-filter.mjs";
 import { engineMemory } from "./engine-memory.mjs";
@@ -66,6 +70,7 @@ import {
   openStore,
   syncFiles,
 } from "./opfs-cache.mjs";
+import { createOutbox } from "./outbox.mjs";
 import { packPlace } from "./pack-store.mjs";
 import { isFetched, isTexture } from "./prefetch.mjs";
 import {
@@ -77,6 +82,7 @@ import {
 } from "./program.mjs";
 import { progressReports } from "./progress.mjs";
 import { createReadTrace } from "./read-trace.mjs";
+import { remembered } from "./remembered.mjs";
 import { RepeatSampler } from "./repeat-sampler.mjs";
 import {
   CONTENT_MOUNT,
@@ -88,7 +94,14 @@ import {
 } from "./replay-content.mjs";
 import { engineMismatch, requestInfo } from "./replay-link.mjs";
 import { demoBlob, skirmishScript, skirmishSetup } from "./skirmish.mjs";
-import { directoryAt, entryUrl, fileListSource, folderSource, httpSource } from "./sources.mjs";
+import {
+  directoryAt,
+  entryUrl,
+  fetchPart,
+  fileListSource,
+  folderSource,
+  httpSource,
+} from "./sources.mjs";
 import { standIn } from "./stand-in.mjs";
 import { missingBytes, withRoom } from "./storage-room.mjs";
 import { storeFetch } from "./store-fetch.mjs";
@@ -125,15 +138,18 @@ setInterval(() => flushLog(), LOG_FLUSH_MS);
 let currentPhase = "starting";
 // The time on the wall clock, so that the page can put it on its own clock.
 const wallNow = () => performance.timeOrigin + performance.now();
-const phase = (name) => {
+const outbox = createOutbox((message, transfer) => postMessage(message, transfer), {
+  now: wallNow,
+});
+const phase = (name, post = outbox.post) => {
   currentPhase = name;
-  postMessage({ phase: name, at: wallNow() });
+  post({ phase: name, at: wallNow() });
 };
 // A moment inside a phase, not a step of the loading screen.
 const mark = (name) => postMessage({ mark: name, at: wallNow() });
-const note = (line) => postMessage({ note: line });
+const note = (line) => outbox.post({ note: line });
 
-const line = createLine({ onState: (state) => postMessage({ line: state }) });
+const line = createLine({ onState: (state) => outbox.post({ line: state }) });
 
 const fetchText = (url) => downloadText(url, { line });
 const fetchJson = async (url) => JSON.parse(await fetchText(url));
@@ -153,7 +169,7 @@ async function requireSplatFix(arch) {
 // `onPlanned(stats)` hears what is missing before the first of it comes.
 async function prepareFiles(dir, mounts, { onPhase = phase, onPlanned = () => {} } = {}) {
   const entries = cacheEntries(mounts);
-  const report = progressReports(postMessage, { total: entries.length });
+  const report = progressReports(outbox.post, { total: entries.length });
   const download = await syncFiles(dir, entries, {
     line,
     onProgress: (stats) => {
@@ -188,14 +204,21 @@ async function manifestInputs(manifest) {
   return { ...inputs, sdpFiles, cache, archives: [packageArchive(md5)] };
 }
 
-async function openSource(spec, cacheDir) {
+// The parts of a map stay for a start whose other files change.
+const partOnce = remembered(fetchPart, { keyOf: (url, from) => `${from} ${url}` });
+
+// `signal`: ends the downloads.
+async function openSource(spec, cacheDir, signal) {
+  const post = outbox.of(signal);
   if (spec.kind === "http")
     return httpSource(spec.base, cacheDir, {
       fetchFn: storeFetch(spec),
+      partFn: partOnce,
+      signal,
       line,
-      onProgress: progressReports(postMessage),
+      onProgress: progressReports(post),
       onNote: note,
-      onPhase: phase,
+      onPhase: (name) => phase(name, post),
     });
   if (spec.kind === "folder") return folderSource(spec.handle);
   if (spec.kind === "files") return fileListSource(spec.files);
@@ -216,10 +239,10 @@ async function linkInputs(manifest, request) {
   return { info, ...inputs };
 }
 
-function setupInputs(manifest, request, setup = request.setup) {
-  return sourceInputs(manifest, request.source, setup, (source, options) =>
-    gameContent(source, setup, options),
-  );
+// `ahead`: the signal of a start that is not asked for yet.
+function setupInputs(manifest, request, { setup = request.setup, ahead } = {}) {
+  const load = (source, options) => gameContent(source, setup, options);
+  return sourceInputs(manifest, request.source, setup, load, ahead);
 }
 
 // Game version and map come from the online page's handover.
@@ -227,7 +250,7 @@ function spectateInputs(manifest, request) {
   phase("resolve");
   const game = spectatedGame(request.handover?.battle);
   log(`[spectate] ${game.game} on ${game.map.name}`);
-  return setupInputs(manifest, request, game);
+  return setupInputs(manifest, request, { setup: game });
 }
 
 // What the start `wanted` ({game, map, replay?}) still has to download, in bytes.
@@ -243,42 +266,67 @@ async function startBytes(sourceSpec, content, wanted) {
   return missingBytes(content, entries, fetchFn);
 }
 
-// load: replay-content.mjs replayContent or gameContent.
-async function sourceInputs(manifest, sourceSpec, wanted, load) {
-  const dir = await openCache(CACHE_NAME);
-  const content = await openContent(dir);
-  const bring = () => broughtInputs(manifest, sourceSpec, { dir, content }, load);
-  if (sourceSpec.kind !== "http" || heldInMemory()) return bring();
+// load: replay-content.mjs replayContent or gameContent. No other game's files make room for a start
+// that is not asked for yet.
+async function sourceInputs(manifest, sourceSpec, wanted, load, ahead) {
+  const content = await openContent(await openCache(CACHE_NAME));
+  const bring = () => broughtInputs(manifest, sourceSpec, { content, signal: ahead }, load);
+  if (ahead || sourceSpec.kind !== "http" || heldInMemory()) return bring();
   return withRoom(content, () => startBytes(sourceSpec, content, wanted), bring, { onNote: note });
 }
 
-const tellPlan = (plan, programBytes) =>
-  postMessage({ plan: { ...plan, bytes: plan.bytes + programBytes } });
+// The program's bytes are told once it is there: only the browser sees them come.
+function tellProgram(plannedBytes, came) {
+  if (plannedBytes === 0) return;
+  outbox.post({
+    progress: {
+      phase: "download",
+      batch: "program",
+      plannedFiles: 1,
+      plannedBytes,
+      receivedBytes: came ? plannedBytes : 0,
+      downloadedFiles: came ? 1 : 0,
+      finished: came,
+    },
+  });
+}
 
 // The engine's own files come beside the game's, whose steps the page shows. `programBytes`: what the
 // program takes. The browser's cache keeps it, and most likely has it when the store has the rest.
-function engineFilesBeside(dir, manifest) {
+function startEngineFiles(manifest) {
   const asked = programBytesOf(manifest, location.href);
   let planned;
   const missing = new Promise((resolve) => {
     planned = ({ plannedFiles }) => resolve(plannedFiles);
   });
-  const files = prepareFiles(dir, manifest.mounts, { onPhase: () => {}, onPlanned: planned });
+  const files = openCache(CACHE_NAME).then((dir) =>
+    prepareFiles(dir, manifest.mounts, { onPhase: () => {}, onPlanned: planned }),
+  );
   files.catch(() => planned({ plannedFiles: 0 })); // told where it is waited for
-  return { files, programBytes: missing.then((n) => (n > 0 ? asked : 0)) };
+  const programBytes = missing.then((n) => (n > 0 ? asked : 0));
+  return { files, programBytes, told: programBytes.then((bytes) => tellProgram(bytes, false)) };
 }
 
-async function broughtInputs(manifest, sourceSpec, { dir, content: contentDir }, load) {
-  const { files: engineFiles, programBytes } = engineFilesBeside(dir, manifest);
-  phase("content");
+const engineFilesBeside = remembered(startEngineFiles, { settled: ({ files }) => files });
+
+// The plan's bytes come on top of what is told before it: the engine's files and its program.
+async function broughtInputs(manifest, sourceSpec, { content: contentDir, signal }, load) {
+  const engine = engineFilesBeside(manifest);
+  const post = outbox.of(signal);
+  const onPlan = async (plan) => {
+    await engine.told;
+    post({ plan });
+  };
+  phase("content", post);
   const started = performance.now();
-  const source = await openSource(sourceSpec, contentDir);
+  const source = await openSource(sourceSpec, contentDir, signal);
   const lazy = sourceSpec.kind === "http";
-  const [files, content] = await Promise.all([
-    engineFiles,
-    load(source, { lazy, onPlan: async (plan) => tellPlan(plan, await programBytes) }),
-  ]);
-  files.programBytes = await programBytes;
+  const [engineFiles, content] = await Promise.all([engine.files, load(source, { lazy, onPlan })]);
+  const files = {
+    ...engineFiles,
+    mounts: { ...engineFiles.mounts },
+    programBytes: await engine.programBytes,
+  };
   const fallback = lazy ? fallbackEntries(content.packageEntries, sourceSpec.base) : null;
   const copies = withUrls(content.copies, sourceSpec.base);
   const gameFiles = () =>
@@ -558,13 +606,18 @@ function failFetch(error, entry) {
   });
 }
 
-async function manifestOf(manifestUrl, arch, request) {
-  const resolved = resolvedManifest(await fetchJson(manifestUrl), manifestUrl, {
-    here: location.href,
-    origins: request.origins ?? ownOrigin(location.href), // the page's allowed origins
-  });
-  return archManifest(resolved, arch);
-}
+const archOf = (request) => request.arch ?? WASM64;
+
+const manifestOf = remembered(
+  async (request) => {
+    const resolved = resolvedManifest(await fetchJson(request.manifest), request.manifest, {
+      here: location.href,
+      origins: request.origins ?? ownOrigin(location.href), // the page's allowed origins
+    });
+    return archManifest(resolved, archOf(request));
+  },
+  { keyOf: (request) => `${archOf(request)} ${request.manifest}` },
+);
 
 const WARM_CONCURRENCY = 4; // the background's downloads at once while warming (the room goes on)
 
@@ -586,13 +639,14 @@ async function warm(request) {
   await openCache(CACHE_NAME);
   if (heldInMemory()) return { warmed: null };
   const started = performance.now();
-  const manifest = await manifestOf(request.manifest, request.arch ?? WASM64, request);
+  const manifest = await manifestOf(request);
   const inputs = await runInputs(manifest, request);
   if (inputs.refusal) return { warmed: null, error: inputs.refusal };
   phase("warm-engine");
   await Promise.all(
     [manifest.engine, manifest.wasm].filter(Boolean).map((u) => downloadBytes(u, { line })),
   );
+  tellProgram(inputs.files.programBytes ?? 0, true);
   phase("warm-background");
   const background = inputs.background ?? [];
   if (background.length > 0) {
@@ -611,54 +665,75 @@ async function warm(request) {
   };
 }
 
-// The program's bytes are told once it is there: only the browser sees them come.
-function program(manifest, compiled, plannedBytes = 0) {
-  const tell = (receivedBytes, files) =>
-    postMessage({
-      progress: {
-        phase: "download",
-        batch: "program",
-        plannedFiles: 1,
-        plannedBytes,
-        receivedBytes,
-        downloadedFiles: files,
-        finished: files > 0,
-      },
-    });
-  if (plannedBytes > 0) tell(0, 0);
-  return programLoader(programAddress(manifest, location.href), {
+const program = (manifest, compiled, plannedBytes = 0) =>
+  programLoader(programAddress(manifest, location.href), {
     line,
     request: programRequest(manifest),
     compiled,
     onRetry: ({ attempt, error }) => note(`retry ${attempt} of the program: ${error.message}`),
-    onReady: () => plannedBytes > 0 && tell(plannedBytes, 1),
+    onReady: () => tellProgram(plannedBytes, true),
   });
-}
 
 // The engine's script and program, which need nothing of the game's files, come beside them. The script
 // comes into the browser's cache: an import is not tried again.
+const engineScript = remembered((manifest) => downloadBytes(manifest.engine, { line }));
+const compiledProgram = remembered((manifest) =>
+  compileAhead(programAddress(manifest, location.href), { request: programRequest(manifest) }),
+);
+
 function engineAhead(manifest) {
-  const script = downloadBytes(manifest.engine, { line });
+  const script = retried(() => engineScript(manifest));
   script.catch(() => {}); // told where it is waited for
-  return {
-    script,
-    compiled: compileAhead(programAddress(manifest, location.href), {
-      request: programRequest(manifest),
-    }),
-  };
+  return { script, compiled: compiledProgram(manifest) };
+}
+
+async function tellCompiled(manifest) {
+  const { programBytes, told } = engineFilesBeside(manifest);
+  await told;
+  if (await compiledProgram(manifest)) tellProgram(await programBytes, true);
+}
+
+// What a start of the setup card's choice needs until its map shows. A browser that cannot run the
+// engine fetches nothing.
+async function inputsAhead(request, signal) {
+  await requireSplatFix(archOf(request));
+  const manifest = await manifestOf(request);
+  engineAhead(manifest);
+  tellCompiled(manifest);
+  return setupInputs(manifest, request, { ahead: signal });
+}
+
+let contentAhead = null; // (content-ahead.mjs)
+
+function bringAhead(request) {
+  outbox.hold();
+  contentAhead ??= createContentAhead((setup, signal) =>
+    inputsAhead({ ...request, setup }, signal),
+  );
+  contentAhead.bring(request.setup);
+}
+
+// A run asks once more for what failed ahead of it.
+const retried = (ask) => (contentAhead ? ask().catch(ask) : ask());
+
+// What was brought ahead, else what the run brings itself.
+function startInputs(manifest, request) {
+  const fresh = () => runInputs(manifest, request);
+  return contentAhead ? contentAhead.take(request.setup).catch(fresh) : fresh();
 }
 
 async function run(request) {
-  const { manifest: manifestUrl, defaultSettings } = request;
+  const { defaultSettings } = request;
   const timings = { started: performance.now() };
-  const arch = request.arch ?? WASM64;
+  const arch = archOf(request);
+  outbox.release();
   const splat = await requireSplatFix(arch);
-  const manifest = await manifestOf(manifestUrl, arch, request);
+  const manifest = await retried(() => manifestOf(request));
   log(`[engine] ${arch} build`);
   const ahead = engineAhead(manifest);
   const [widget, inputs] = await Promise.all([
     fetchText(manifest.widget),
-    runInputs(manifest, request),
+    startInputs(manifest, request),
   ]);
   if (inputs.refusal) return { replayInfo: inputs.info, refused: true, error: inputs.refusal };
   const { files } = inputs;
@@ -885,6 +960,7 @@ function report({ module, manifest, expected, files, splat, exit, timings, reads
 }
 
 self.onmessage = async ({ data }) => {
+  if (data.ahead) return bringAhead(data);
   if (data.memoryCensus) installCensus(self);
   try {
     const result = await (data.warm ? warm(data) : run(data));

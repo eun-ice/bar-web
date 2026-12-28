@@ -77,6 +77,18 @@ test("the size is the whole load's from the plan on, whatever batch is under way
   assert.match(detailAt(model, 12 * SECOND), /received 29 of about 146 MB, 19%/);
 });
 
+test("a load planned anew has the size of what came and what is still missing", () => {
+  const model = downloading();
+  receive(model, planOf(100 * MB), 2 * SECOND);
+  receive(
+    model,
+    { progress: batch({ plannedBytes: 10 * MB, receivedBytes: 10 * MB }) },
+    3 * SECOND,
+  );
+  receive(model, planOf(91 * MB), 4 * SECOND);
+  assert.match(detailAt(model, 5 * SECOND), /received 10 of about 101 MB, 9%/);
+});
+
 test("the models that come while the engine loads are told, and move the load", () => {
   const model = downloading();
   receive(model, planOf(100 * MB, 90 * MB), 2 * SECOND);
@@ -98,6 +110,17 @@ test("speed is shown, with the time left once enough has come", () => {
   receive(model, { progress: batch({ receivedBytes: 40 * MB }) }, 20 * SECOND);
   assert.match(render(model, 20 * SECOND), /^3\.8 MB\/s, about 20 s left$/m);
   assert.match(render(model, 60 * SECOND), /^0 KB\/s$/m); // nothing comes: no telling
+});
+
+test("what came before the start is counted, and tells nothing of the speed or the time left", () => {
+  const model = createModel(0);
+  receive(model, planOf(100 * MB), 0);
+  receive(model, { progress: batch({ receivedBytes: 50 * MB }) }, 0);
+  receive(model, { ahead: true }, 0);
+  receive(model, { phase: "download" }, 0);
+  receive(model, { progress: batch({ receivedBytes: 60 * MB }) }, 10 * SECOND);
+  assert.match(render(model, 10 * SECOND), /^received 60 of about 100 MB, 60%$/m);
+  assert.match(render(model, 10 * SECOND), /^1\.0 MB\/s, about 40 s left$/m);
 });
 
 test("a slow line's speed is told in KB/s, with the time left", () => {
