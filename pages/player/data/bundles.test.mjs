@@ -63,7 +63,11 @@ test("a pack list and a pack are found by hash", () => {
 
 test("a pack list is read when each pack says its size packed and unpacked", () => {
   const pack = { ...bundle([[MD5, 0, 7]], 7), packed: 3 };
-  assert.deepEqual(parsePackList(packList(pack)), { ...packs(pack), smaller: {} });
+  assert.deepEqual(parsePackList(packList(pack)), {
+    ...packs(pack),
+    smaller: {},
+    engineModels: null,
+  });
   assert.equal(parsePackList(packList({ ...pack, packed: undefined })), null);
   assert.equal(parsePackList(packList({ ...pack, size: 8 })), null);
 });
@@ -72,6 +76,23 @@ test("a pack list names the smaller copies of the page's textures", () => {
   const smaller = { [MD5]: { md5: "1".repeat(32), crc32: 1, size: 2 } };
   const list = { format: PACKS_FORMAT, ...packs({}), code: [], smaller };
   assert.deepEqual(parsePackList(JSON.stringify(list)).smaller, smaller);
+});
+
+const withModels = (engineModels) =>
+  parsePackList(JSON.stringify({ format: PACKS_FORMAT, ...packs({}), code: [], engineModels }));
+
+test("a pack list names the engine's own models by the whole ones", () => {
+  const pack = { ...bundle([[MD5, 0, 7]], 7), packed: 3 };
+  const models = { packs: [pack], files: { [SHA.slice(32)]: { md5: MD5, crc32: 1, size: 7 } } };
+  const engineModels = { models, legion: { packs: [], files: {} } };
+  assert.deepEqual(withModels(engineModels).engineModels, engineModels);
+});
+
+test("engine models that are not whole are left out, and the list is still read", () => {
+  const none = { packs: [], files: {} };
+  assert.equal(withModels({ models: none }).engineModels, null);
+  const unnamed = { packs: [], files: { [MD5]: { size: 1 } } };
+  assert.equal(withModels({ models: unnamed, legion: none }).engineModels, null);
 });
 
 test("a list of bundles is no pack list", () => {

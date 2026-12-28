@@ -22,8 +22,8 @@ const PLAN = {
 };
 const SKIRMISH = { faction: "Armada", ais: [{ ai: "SimpleAI", faction: "Cortex" }] };
 
-const planFor = (setup, stored = []) =>
-  planWithPacks(LIST, PLAN, new Set(stored), packGroupsFor(setup));
+const planFor = (setup, stored = [], list = LIST) =>
+  planWithPacks(list, PLAN, new Set(stored), packGroupsFor(setup));
 const packsOf = (entries) => entries.map((e) => e.bundle.sha256);
 const filesOf = (entries) => entries.map((e) => e.md5);
 
@@ -62,4 +62,32 @@ test("a pack whose files are all stored is not fetched, and stored files are the
 test("a pack is stored by its unpacked size and downloaded by its packed one", () => {
   const [entry] = planFor(SKIRMISH).bundles;
   assert.deepEqual([entry.path, entry.size, entry.packed], ["packs/code.pack.br", 10, 4]);
+});
+
+const SLIM = "ab".repeat(16); // the tank as the engine keeps it
+const slim = { md5: SLIM, crc32: 1, size: 2 };
+const none = { packs: [], files: {} };
+const WITH_ENGINE_MODELS = {
+  ...LIST,
+  engineModels: { models: { packs: [pack("slim", SLIM)], files: { tank: slim } }, legion: none },
+};
+
+test("a skirmish starts with the engine's own models, and the whole ones come once it runs", () => {
+  const plan = planFor(SKIRMISH, [], WITH_ENGINE_MODELS);
+  assert.deepEqual(packsOf(plan.bundles), ["code", "slim"]);
+  assert.deepEqual(plan.background, []);
+  assert.deepEqual(packsOf(plan.later), ["models", "rest"]);
+  assert.deepEqual(filesOf(plan.ahead), ["script", "unlisted", SLIM]);
+  assert.deepEqual(plan.engineModels, { tank: slim });
+});
+
+test("a pack with a model that has none for the engine comes while it loads", () => {
+  const plan = planFor({ ...SKIRMISH, faction: "Legion" }, [], WITH_ENGINE_MODELS);
+  assert.deepEqual(packsOf(plan.background), ["legion"]);
+});
+
+test("a replay keeps the whole models", () => {
+  const plan = planFor({ replay: {} }, [], WITH_ENGINE_MODELS);
+  assert.equal(plan.engineModels, undefined);
+  assert.deepEqual(packsOf(plan.background), ["models", "legion", "others"]);
 });

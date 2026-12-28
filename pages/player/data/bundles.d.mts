@@ -19,9 +19,18 @@ export interface SmallerFile {
   crc32: number;
   size: number;
 }
-export type PackList = Record<PackGroup, GamePack[]> & { smaller: Record<string, SmallerFile> };
+export interface EngineModels {
+  packs: GamePack[];
+  files: Record<string, SmallerFile>;
+}
+export type EngineModelGroup = "models" | "legion";
+export type PackList = Record<PackGroup, GamePack[]> & {
+  smaller: Record<string, SmallerFile>;
+  engineModels: Record<EngineModelGroup, EngineModels> | null;
+};
 export const PACKS_FORMAT: string;
 export const PACK_GROUPS: PackGroup[];
+export const ENGINE_MODEL_GROUPS: EngineModelGroup[];
 export function packListPath(packageMd5: string): string;
 export function packPath(sha256: string): string;
 export function parsePackList(text: string): PackList | null;

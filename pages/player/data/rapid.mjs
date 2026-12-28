@@ -49,6 +49,26 @@ export function parseSdp(bytes) {
   return files;
 }
 
+const bytesOfHex = (text) => Uint8Array.from(text.match(/../g) ?? [], (pair) => parseInt(pair, 16));
+
+// The unpacked .sdp `bytes` with other content under some of its names. `files`: by the md5 of the
+// content replaced, the {md5, crc32, size} of the content in its place.
+export function withFilesReplaced(bytes, files) {
+  const changed = bytes.slice();
+  const view = new DataView(changed.buffer);
+  for (let at = 0; at < changed.length; ) {
+    const md5At = at + 1 + changed[at];
+    const file = files[hex(changed.subarray(md5At, md5At + 16))];
+    if (file) {
+      changed.set(bytesOfHex(file.md5), md5At);
+      view.setUint32(md5At + 16, file.crc32);
+      view.setUint32(md5At + 20, file.size);
+    }
+    at = md5At + 24;
+  }
+  return changed;
+}
+
 // The pool files of a package, each once (files with the same content share one).
 // unpackedSize is the size of the content; the pool keeps it gzipped. name is a game path
 // with that content.

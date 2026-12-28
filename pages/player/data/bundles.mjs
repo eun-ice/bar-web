@@ -55,22 +55,40 @@ export function parseBundleList(text) {
 //   others   the models no such game opens
 // `smaller` names, by its md5, a texture of which the page draws a smaller copy (fewer levels, or
 // compressed for the GPU): the copy is a pool file as any other, of its own md5, crc32 and size.
+// `engineModels` has the models as the engine needs them, a hundredth of what is sent for the whole
+// ones (tools/replay src/packs/engine-model.ts), for each group of ENGINE_MODEL_GROUPS: `files` names
+// each by its whole model's md5, `packs` hold them. A list made before they were has none.
 
 export const PACKS_FORMAT = "bar-packs-1";
 export const PACK_GROUPS = ["code", "models", "legion", "rest", "others"];
+export const ENGINE_MODEL_GROUPS = ["models", "legion"];
 
 export const packListPath = (packageMd5) => `packs/${packageMd5}.json`;
 export const packPath = (sha256) => `packs/${sha256}.pack.br`;
 
 const isPack = (pack) => isBundle(pack) && Number.isInteger(pack.packed) && pack.packed > 0;
+const arePacks = (packs) => Array.isArray(packs) && packs.every(isPack);
+
+const isFileOf = ([whole, file]) =>
+  isHex(whole, 32) &&
+  isHex(file?.md5, 32) &&
+  Number.isInteger(file.crc32) &&
+  Number.isInteger(file.size);
+
+const areModels = (group) =>
+  arePacks(group?.packs) && Object.entries(group.files ?? {}).every(isFileOf);
+
+const engineModelsOf = ({ engineModels }) =>
+  ENGINE_MODEL_GROUPS.every((group) => areModels(engineModels?.[group])) ? engineModels : null;
 
 export function parsePackList(text) {
   const list = readJson(text);
   if (list?.format !== PACKS_FORMAT) return null;
   const groups = PACK_GROUPS.map((group) => list[group]);
-  if (!groups.every((packs) => Array.isArray(packs) && packs.every(isPack))) return null;
+  if (!groups.every(arePacks)) return null;
   return Object.fromEntries([
     ...PACK_GROUPS.map((group, i) => [group, groups[i]]),
     ["smaller", list.smaller ?? {}],
+    ["engineModels", engineModelsOf(list)],
   ]);
 }

@@ -50,14 +50,19 @@ test("a pack is its files unpacked, end to end, sent as Brotli", async () => {
 
 test("the list is read by the page as it was made", async () => {
   const packs = await makePacks(groupsWith([tank]), sizes, null, store());
-  const list = { ...packs, smaller: {} };
+  const list = { ...packs, smaller: {}, engineModels: null };
   assert.deepEqual(parsePackList(packListText(list)), list);
 });
 
 test("the next version makes a pack of its new files only", async () => {
   const packs = await makePacks(groupsWith([tank]), sizes, null, store());
   const to = store();
-  const after = await makePacks(groupsWith([tank, plane]), sizes, { ...packs, smaller: {} }, to);
+  const after = await makePacks(
+    groupsWith([tank, plane]),
+    sizes,
+    { ...packs, smaller: {}, engineModels: null },
+    to,
+  );
   assert.equal(to.kept.size, 1);
   assert.deepEqual(
     after.models.map((pack) => pack.members[0]?.[0]),

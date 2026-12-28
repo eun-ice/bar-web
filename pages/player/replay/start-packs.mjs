@@ -4,7 +4,11 @@
 // never correctness: the engine waits for the file.
 
 import { PACK_GROUPS, packPath } from "../data/bundles.mjs";
+import { poolPath } from "../data/rapid.mjs";
 import { hasLegion } from "../skirmish/setup.mjs";
+
+// `engineModels`: the engine gets the models with only what it keeps of them (data/bundles.mjs), and
+// the whole ones, which the page draws, come once the game runs. Where the list has them.
 
 // The packs follow what a skirmish opens. Another game (a replay, a scenario, a game on a server)
 // may have options that open more, such as scavengers: it fetches all of them, the likely first.
@@ -12,6 +16,7 @@ const skirmish = (setup) => ({
   ahead: ["code"],
   background: hasLegion(setup) ? ["models", "legion"] : ["models"],
   later: ["rest"],
+  engineModels: true,
 });
 const ANY_GAME = {
   ahead: ["code", "rest"],
@@ -46,11 +51,45 @@ export function planWithPacks(list, plan, stored, groups) {
   const notAhead = new Set(
     packsOf([...groups.background, ...groups.later]).flatMap((p) => p.members.map(([md5]) => md5)),
   );
-  return {
+  const planned = {
     ahead: plan.ahead.filter((e) => stored.has(e.path) || !notAhead.has(e.md5)),
     bundles: entries(groups.ahead),
     background: entries(groups.background),
     later: entries(groups.later),
     smaller: list.smaller,
+  };
+  const models = groups.engineModels ? list.engineModels : null;
+  return models ? withEngineModels(planned, together(groups.background, models), stored) : planned;
+}
+
+// The engine's own models of the groups `names`.
+const together = (names, models) => ({
+  packs: names.flatMap((name) => models[name].packs),
+  files: Object.assign({}, ...names.map((name) => models[name].files)),
+});
+
+// The models' own files, each once.
+const modelEntries = (files) => [
+  ...new Map(
+    Object.values(files).map(({ md5, crc32, size }) => [
+      md5,
+      { path: poolPath(md5), name: `${md5}.s3o`, stamp: md5, md5, crc32, unpackedSize: size },
+    ]),
+  ).values(),
+];
+
+// The plan with the engine's own models ahead. The packs of whole models that these stand for all
+// of wait until the game runs.
+function withEngineModels(plan, { packs, files }, stored) {
+  const entries = modelEntries(files);
+  const lacking = new Set(entries.filter((e) => !stored.has(e.path)).map((e) => e.md5));
+  const stoodFor = ({ bundle }) => bundle.members.every(([md5]) => files[md5]);
+  return {
+    ...plan,
+    ahead: [...plan.ahead, ...entries],
+    bundles: [...plan.bundles, ...packs.filter(holdsOneOf(lacking)).map(packEntry)],
+    background: plan.background.filter((pack) => !stoodFor(pack)),
+    later: [...plan.background.filter(stoodFor), ...plan.later],
+    engineModels: files,
   };
 }

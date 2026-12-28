@@ -8,7 +8,8 @@ import {
   syncResponse,
 } from "../../../tests/fixtures/player/replay-files.mjs";
 import { BUNDLE_FORMAT, bundleListPath, PACKS_FORMAT, packListPath } from "../data/bundles.mjs";
-import { poolPath, VERSIONS_PATH } from "../data/rapid.mjs";
+import { poolContent } from "../data/gzip.mjs";
+import { parseSdp, poolPath, VERSIONS_PATH } from "../data/rapid.mjs";
 import { mapArchive } from "../data/replay-info.mjs";
 import { expectedBytes } from "./opfs-cache.mjs";
 import {
@@ -322,6 +323,47 @@ test("packs are taken before bundles", async () => {
     host.calls.flat().some((path) => path.startsWith("bundles/") && path.endsWith(".pack")),
     false,
   );
+});
+
+const SLIM = "ab".repeat(16); // the model as the engine keeps it
+const engineModels = {
+  models: { packs: [pack("9", SLIM)], files: { [B]: { md5: SLIM, crc32: 1, size: 2 } } },
+  legion: { packs: [], files: {} },
+};
+const SETUP = { game: info.gameVersion, map: info.map, faction: "Armada", ais: [] };
+
+// A data host with the engine's own models; `brings` says whether it has their file too.
+function modelHost(brings) {
+  const host = hostWith(null, [], { ...packList, engineModels });
+  const { files } = host.source;
+  const own = (e) => e.md5 === SLIM;
+  host.source.files = async (entries) => {
+    if (entries.some(own) && !brings) throw new Error("not there");
+    const read = await files(entries.filter((e) => !own(e)));
+    return entries.map((e) => (own(e) ? new Blob(["slim"]) : read.shift()));
+  };
+  return host;
+}
+
+const engineSdp = async ({ blobs }) => {
+  const { data } = blobs.find(({ name }) => name.endsWith(".sdp"));
+  return parseSdp(await poolContent(data)).map((f) => f.md5);
+};
+
+test("a skirmish's engine reads its own models, the page the whole ones", async () => {
+  const content = await gameContent(modelHost(true).source, SETUP, { lazy: true });
+  assert.deepEqual(await engineSdp(content), [A, SLIM, SLIM]);
+  assert.ok(poolBlobs(content).includes(poolPath(SLIM)));
+  assert.deepEqual(
+    content.sdpFiles.map((f) => f.md5),
+    [A, B, B],
+  );
+});
+
+test("without the engine's own models it starts with the whole ones", async () => {
+  const content = await gameContent(modelHost(false).source, SETUP, { lazy: true });
+  assert.deepEqual(await engineSdp(content), [A, B, B]);
+  assert.deepEqual(packPaths(content.background), [`packs/${"e".repeat(64)}.pack.br`]);
 });
 
 test("what the packs just brought, and the map with them, is not told as stored before", async () => {

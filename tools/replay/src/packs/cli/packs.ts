@@ -27,6 +27,7 @@ import { barWebRoot, contentDir } from "../../common/workspace.ts";
 import { recordingEngine, requireSoundNode } from "../../record/engine.ts";
 import { rapidPackage } from "../../record/precheck.ts";
 import { makeCopies } from "../copies.ts";
+import { makeEngineModels } from "../engine-models.ts";
 import { packGroups } from "../groups.ts";
 import { makePacks, type PackStore, packListText } from "../make.ts";
 import { openedFiles, readOpened } from "../opened.ts";
@@ -86,7 +87,8 @@ export async function run(args: string[]): Promise<void> {
   };
   const sizes = new Map(files.map((f) => [f.md5, f.size]));
   const packs = await makePacks(groups, sizes, before, store);
-  const list = { ...packs, smaller: await makeCopies(files, store) };
+  const engineModels = await makeEngineModels(files, groups, store);
+  const list = { ...packs, smaller: await makeCopies(files, store), engineModels };
   keep(out, packListPath(md5), packListText(list));
   for (const group of PACK_GROUPS) {
     const sent = list[group].reduce((n, pack) => n + pack.packed, 0);

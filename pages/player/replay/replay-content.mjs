@@ -18,6 +18,7 @@ import {
   poolFiles,
   poolPath,
   VERSIONS_PATH,
+  withFilesReplaced,
 } from "../data/rapid.mjs";
 import { mapArchive } from "../data/replay-info.mjs";
 import { packageCache } from "./archive-cache.mjs";
@@ -116,6 +117,14 @@ async function readPackage(source, gameVersion) {
   };
 }
 
+// The package's list as the engine gets it, with the models that stand in for the whole ones
+// (start-packs.mjs).
+async function engineRead(read, models) {
+  if (!models) return read;
+  const [versions, [entry, sdp]] = read;
+  return [versions, [entry, new Blob([withFilesReplaced(await gunzip(sdp), models)])]];
+}
+
 // WORKERFS names are relative to the mount point (a leading "/" adds an empty directory).
 const blob = ([entry, data]) => ({ name: entry.path, data });
 
@@ -184,13 +193,14 @@ export async function gameCache(md5, sdpFiles, fileAt) {
   return packageCache({ sdpName: `${md5}.sdp`, modinfo: text });
 }
 
-async function gamePlan(source, setup, lazy) {
+async function gamePlan(source, setup, lazy, { wholeModels = false } = {}) {
   const game = await readPackage(source, setup.game);
   const packageEntries = poolEntries(game.sdpFiles);
   const fetched = lazy
     ? await lazyEntries(source, game.sdpFiles, packageEntries)
     : { ahead: packageEntries, background: [] };
-  const groups = lazy ? packGroupsFor(setup) : ALL_AHEAD;
+  const chosen = lazy ? packGroupsFor(setup) : ALL_AHEAD;
+  const groups = wholeModels ? { ...chosen, engineModels: false } : chosen;
   return { game, packageEntries, ...(await withBundles(source, game.md5, fetched, groups)) };
 }
 
@@ -204,11 +214,12 @@ function markCounted(entries, bundles) {
 // Bundles in place of the files in them.
 const aheadFetched = (plan) => (plan.bundles.length > 0 ? plan.bundles : plan.ahead);
 
-// What a lazy start would download on this device, before anything is: the background files too,
-// since the engine opens nearly all of them before the game begins.
+// What a lazy start would download on this device, before anything is: also what comes while the
+// engine loads and once the game runs.
 export async function contentToDownload(source, setup) {
   const plan = await gamePlan(source, setup, true);
-  return source.missing([...aheadFetched(plan), ...plan.background, mapEntry(setup)]);
+  const { background, later = [] } = plan;
+  return source.missing([...aheadFetched(plan), ...background, ...later, mapEntry(setup)]);
 }
 
 // What a lazy start needs, before anything of it is downloaded: `all` its entries and, of them,
@@ -233,8 +244,18 @@ async function sizeOf(source, plan, map) {
 // files the rule and the source's cache give (the engine opens the others through the
 // fallback); `options.onPlan(plan)` hears the plan first (loadPlan).
 export async function gameContent(source, setup, { lazy = false, onPlan } = {}) {
-  const { map } = setup;
   const plan = await gamePlan(source, setup, lazy);
+  const load = (chosen) => plannedContent(source, setup, chosen, { lazy, onPlan });
+  if (!plan.engineModels) return load(plan);
+  try {
+    return await load(plan);
+  } catch {
+    return load(await gamePlan(source, setup, lazy, { wholeModels: true }));
+  }
+}
+
+async function plannedContent(source, setup, plan, { lazy, onPlan }) {
+  const { map } = setup;
   const { game, packageEntries, ahead: wanted, bundles, background, later = [] } = plan;
   const { bytes, map: sizedMap } = await sizeOf(source, plan, mapEntry(setup));
   onPlan?.(
@@ -252,7 +273,7 @@ export async function gameContent(source, setup, { lazy = false, onPlan } = {}) 
   const read = [...game.read, ...rest.map((e, i) => [e, files[i]])];
   const byPath = new Map(read.map(([entry, file]) => [entry.path, file]));
   return {
-    blobs: read.map(blob),
+    blobs: [...(await engineRead(game.read, plan.engineModels)), ...read.slice(2)].map(blob),
     game: {
       package: game.md5,
       files: game.sdpFiles.length,
