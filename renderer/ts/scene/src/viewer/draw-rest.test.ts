@@ -94,3 +94,39 @@ test("input does not stir a calm picture", () => {
   assert.equal(rest.due(now + FRAME_MS, PAUSED), false);
   listening.abort();
 });
+
+// The frames drawn in `ms` of a calm picture that is stirred all the time, each taking `frameMs`.
+function drawnStirred(frameMs: number, ms: number): number {
+  const rest = new DrawRest();
+  rest.calm(0);
+  let frames = 0;
+  for (let now = 0; now < ms; ) {
+    rest.stir(now);
+    const due = rest.due(now, PAUSED);
+    if (due) frames++;
+    now += due ? frameMs : FRAME_MS;
+  }
+  return frames;
+}
+
+test("a calm picture with fast frames follows the camera with every one", () => {
+  assert.equal(drawnStirred(FRAME_MS, 1000), 100);
+});
+
+test("one with slow frames rests the longer the slower they are", () => {
+  assert.equal(drawnStirred(250, 10_000), 20); // half the time drawing
+  assert.equal(drawnStirred(1000, 10_000), 2); // a fifth
+});
+
+test("where the camera stopped is drawn after the rest, however long that was", () => {
+  const rest = new DrawRest();
+  rest.calm(0);
+  rest.stir(0);
+  assert.equal(rest.due(0, PAUSED), true);
+  const drawn = [];
+  for (let now = 1000; now < 9000; now += FRAME_MS) {
+    if (now === 1100) rest.stir(now); // the last move, a second's frame before
+    if (rest.due(now, PAUSED)) drawn.push(now);
+  }
+  assert.equal(drawn[0], 5000);
+});
