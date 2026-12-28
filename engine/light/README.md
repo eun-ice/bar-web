@@ -28,6 +28,9 @@ The rows without "always" are behind `HEADLESS`: a full engine compiles upstream
 | L13 | new `rts/Game/MemoryLog.*`, called in `Game.cpp` and `LoadScreen.cpp` | the setting `LogMemory` (below) | off by default |
 | L14 | `rts/build/cmake/Wasm/RecoilWasm.cmake` | the memory grows in steps of 16 MB | Emscripten's default takes a fifth more than was asked for, up to 96 MB |
 | L15 | the same file | the page may pass a `wasmMemory` of its own | a phone's page gives the 64-bit build a 4 GB maximum in place of the declared 16 (`pages/player/replay/engine-memory.mjs`) |
+| L16 | `rts/Lua/LuaHandleSynced.cpp` | Lua's C functions get no names for saved games | about 5 MB in all, and 25 ms for each of the two Lua states; a headless engine saves no games |
+| L17 | new `rts/System/Platform/Wasm/CleanMemory.*`, `RecoilWasm.cmake` | in a load for a snapshot, memory is cleared as it is freed | a snapshot would carry what loading left behind, textures' pixels among it |
+| L18 | new `rts/System/Platform/Wasm/SnapshotContents.*`, `LeftOut.h`, and small functions in `Map/`, `Sim/Path/QTPFS/`, `System/FileSystem/` | a snapshot leaves out what the engine makes again in less time than its download takes: Lua's garbage, the map's heights and all that follows from them, the crossing points of the path nodes, the names of the pool's files | each is made again at once when the snapshot is taken and compared. What comes out otherwise is kept as a copy |
 
 ## Memory log
 

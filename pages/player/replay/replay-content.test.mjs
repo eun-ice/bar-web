@@ -462,5 +462,4 @@ test("the pinned map is read from the store when it is there", async () => {
   const content = await gameContent(host, PINNED, { lazy: true });
   assert.equal(content.lazyMap, null);
   assert.ok(content.blobs.some(({ name }) => name === PINNED_MAP));
-  assert.equal(content.knownMap, true);
 });

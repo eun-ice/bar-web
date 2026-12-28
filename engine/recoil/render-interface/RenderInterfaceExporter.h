@@ -44,6 +44,8 @@ public:
 	void Update() override;
 	// A rectangle of the heightmap changed (seam S29, through BarRenderInterfaceHeightMapChanged).
 	void HeightMapChanged(int x1, int z1, int x2, int z2) { feed.HeightMapChanged(x1, z1, x2, z2); }
+	std::span<float> PublishedHeights() { return feed.PublishedHeights(); }
+	void CopyHeights() { feed.CopyHeights(); }
 
 private:
 	void Allocate();

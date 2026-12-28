@@ -9,7 +9,7 @@
 // @typedef {{id: string, data: object}} ScenarioChoice
 // @typedef {{game: string, map: MapChoice, faction: Faction, ais: AiSlot[],
 //            playerAi?: AiPlayer, startDelay: number, playerName: string,
-//            scenario?: ScenarioChoice}} SkirmishSetup
+//            scenario?: ScenarioChoice, seed?: number}} SkirmishSetup
 //          The player is team 0, ais[i] team i + 1. With playerAi an AI plays the player's team
 //          and the player watches. A scenario brings its own script, so ais, playerAi and
 //          startDelay go unused.
@@ -90,6 +90,8 @@ function textProblems(setup) {
   if (spaced(setup.playerName)) problems.push(`player name has a space: "${setup.playerName}"`);
   if (setup.maxUnits !== undefined && !(Number.isInteger(setup.maxUnits) && setup.maxUnits >= 1))
     problems.push(`unit limit: ${setup.maxUnits}`);
+  if (setup.seed !== undefined && !(Number.isInteger(setup.seed) && setup.seed >= 1))
+    problems.push(`seed: ${setup.seed}`);
   return problems;
 }
 
@@ -273,7 +275,16 @@ function modoptionEntries(arrangement, setup) {
 // startpostype 2 as BAR's lobby uses: everyone places their start in their ally team's box.
 export function startScriptOf(setup) {
   if (setup.scenario) return scenarioStart(checkedSetup(setup));
-  const { game, map, ais, playerAi, startDelay, playerName, friends = [] } = checkedSetup(setup);
+  const {
+    game,
+    map,
+    ais,
+    playerAi,
+    startDelay,
+    playerName,
+    friends = [],
+    seed,
+  } = checkedSetup(setup);
   const allyTeams = teamSizes(setup).length;
   const arrangement = arrangementOf(map.name, allyTeams);
   return `[game]
@@ -293,7 +304,7 @@ ${allyTeamSections(arrangement, allyTeams)}${teamSections(setup)}${section("play
 \tnumallyteams=${allyTeams};
 \tstartpostype=2;
 \tGameStartDelay=${startDelay};
-}
+${seed ? `\tFixedRNGSeed=${seed};\n` : ""}}
 `;
 }
 

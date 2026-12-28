@@ -26,7 +26,7 @@ import { mapArchive } from "../data/replay-info.mjs";
 import { packageCache } from "./archive-cache.mjs";
 import { expectedBytes } from "./opfs-cache.mjs";
 import { fetchPlan, MODINFO } from "./prefetch.mjs";
-import { ALL_AHEAD, packGroupsFor, planWithPacks } from "./start-packs.mjs";
+import { ALL_AHEAD, afterResume, packGroupsFor, planWithPacks } from "./start-packs.mjs";
 
 export const CONTENT_MOUNT = "/content";
 
@@ -247,6 +247,28 @@ async function sizeOf(source, plan, map) {
   return { bytes: missing?.bytes, map: asked ?? map };
 }
 
+// What a game that goes on from a snapshot has of its content when it starts: the files stored on
+// this device. `lazyMap`: the map, where it is not stored yet.
+export async function resumedContent(source, setup) {
+  const stored = await source.stored();
+  const { game, packageEntries, ...started } = await gamePlan(source, setup, true);
+  const plan = afterResume(started, stored);
+  const map = mapEntry(setup);
+  const mapIsStored = stored.has(map.path);
+  const kept = mapIsStored ? [...plan.ahead, map] : plan.ahead;
+  const files = await source.files(kept);
+  return {
+    blobs: [...game.read, ...kept.map((e, i) => [e, files[i]])].map(blob),
+    lazyMap: mapIsStored ? null : { entry: map },
+    game: { package: game.md5, files: game.sdpFiles.length, poolFiles: plan.ahead.length },
+    sdpFiles: game.sdpFiles,
+    packageEntries,
+    background: mapIsStored ? plan.background : [map, ...plan.background],
+    later: plan.later ?? [],
+    copies: copyEntries(game.sdpFiles, plan.smaller),
+  };
+}
+
 // What a game and map need from the source without a replay. `options.lazy` loads only the
 // files the rule and the source's cache give (the engine opens the others through the
 // fallback); `options.onPlan(plan)` hears the plan first (loadPlan).
@@ -311,7 +333,6 @@ async function plannedContent(source, setup, plan, { lazy, onPlan }) {
     sdpFiles: game.sdpFiles,
     packageEntries,
     mapFile: mapArchive(setup.map.fileName),
-    knownMap: map.known !== null,
     lazyMap: map.later ? { entry: sizedMap, parts: await parts } : null,
     cache: await gameCache(game.md5, game.sdpFiles, fileAt, map.known),
     background,

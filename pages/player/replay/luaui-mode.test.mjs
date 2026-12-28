@@ -141,3 +141,10 @@ test("the replay logger runs beside BAR's panels only when asked for", () => {
   assert.match(handlerOf({ logger: true }), /sync_logger\.lua/);
   assert.doesNotMatch(handlerOf({}), /sync_logger\.lua/);
 });
+
+test("the player's commander is told to the game where it is given", () => {
+  const filesOf = (options) => luaUIReplacement("barui", {}, options).files.map((f) => f.path);
+  const path = "LuaUI/Widgets/web_start_unit.lua";
+  assert.ok(filesOf({ startUnit: "corcom" }).includes(path));
+  assert.ok(!filesOf({ startUnit: null }).includes(path));
+});

@@ -7,10 +7,16 @@ import { loadGround } from "./ground-textures.mjs";
 import { fogColourOf } from "./map-atmosphere.mjs";
 import { showMapColours } from "./page-shell.mjs";
 
+const MAPINFO = "mapinfo.lua";
+
+// What loadMapTexture reads before it shows the map's colours: a snapshot carries them
+// (snapshot/pieces.mjs).
+export const firstMapFiles = (mapFile) => [mapFile, MAPINFO];
+
 // Reads mapinfo.lua without holding up the picture: its fog colour is the sky; the map's metal goes to `metal`.
 function readMapinfo(viewer, smf, metal) {
   viewer
-    .findAsset("mapinfo.lua")
+    .findAsset(MAPINFO)
     .catch(() => null)
     .then((bytes) => {
       const text = bytes ? new TextDecoder().decode(bytes) : null;

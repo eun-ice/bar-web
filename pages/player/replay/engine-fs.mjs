@@ -7,8 +7,9 @@ import { CACHE_PATH } from "./archive-cache.mjs";
 const dirname = (path) => path.slice(0, path.lastIndexOf("/"));
 
 export const WRITE_DIR = "/write";
-const CONFIG_DIR = `${WRITE_DIR}/LuaUI/Config`;
-const WIDGET_DIR = `${WRITE_DIR}/LuaUI/Widgets`;
+const LUAUI_DIR = `${WRITE_DIR}/LuaUI`;
+const CONFIG_DIR = `${LUAUI_DIR}/Config`;
+const WIDGET_DIR = `${LUAUI_DIR}/Widgets`;
 export const CHECKSUMS = `${CONFIG_DIR}/checksums.txt`;
 export const TIMING = `${CONFIG_DIR}/timing.csv`;
 export const STATS = `${CONFIG_DIR}/stats.csv`;
@@ -64,42 +65,60 @@ export function mountReadOnly(module, mountpoint, blobs) {
   module.FS.mount(module.WORKERFS, { blobs }, mountpoint);
 }
 
-export function writeRunFiles(
-  module,
-  {
-    links,
-    widget,
-    speed,
-    stopFrame,
-    settings,
-    demoFile,
-    script,
-    archiveCache,
-    luaUIHandler,
-    luaUIFiles = [],
-  },
-) {
-  const { FS } = module;
-  FS.mkdirTree(WIDGET_DIR);
-  for (const [name, target] of Object.entries(links)) FS.symlink(target, `${WRITE_DIR}/${name}`);
-  FS.mkdirTree(CONFIG_DIR);
-  FS.writeFile(`${WIDGET_DIR}/sync_logger.lua`, widget);
-  if (luaUIHandler) FS.writeFile(`${WRITE_DIR}/${luaUIHandler.path}`, luaUIHandler.text);
-  for (const { path, text } of luaUIFiles) {
-    FS.mkdirTree(dirname(`${WRITE_DIR}/${path}`));
-    FS.writeFile(`${WRITE_DIR}/${path}`, text);
-  }
-  FS.writeFile(`${CONFIG_DIR}/replay_config.lua`, replayConfig(speed, stopFrame));
-  FS.writeFile(`${WRITE_DIR}/springsettings.cfg`, springSettings(settings));
-  FS.writeFile(`${WRITE_DIR}/startscript.txt`, script ?? startScript(demoFile));
-  if (archiveCache) {
-    FS.mkdirTree(dirname(CACHE_PATH));
-    FS.writeFile(CACHE_PATH, archiveCache);
-  }
+// Every text file that the run's writing puts in the write directory, but the settings and the
+// archive cache. What a game is made from (snapshot/description.mjs) is read from here too.
+export function runFiles({
+  widget,
+  speed,
+  stopFrame,
+  demoFile,
+  script,
+  luaUIHandler,
+  luaUIFiles = [],
+}) {
+  const inWriteDir = ({ path, text }) => ({ path: `${WRITE_DIR}/${path}`, text });
+  return [
+    { path: `${WIDGET_DIR}/sync_logger.lua`, text: widget },
+    ...(luaUIHandler ? [inWriteDir(luaUIHandler)] : []),
+    ...luaUIFiles.map(inWriteDir),
+    { path: `${CONFIG_DIR}/replay_config.lua`, text: replayConfig(speed, stopFrame) },
+    { path: `${WRITE_DIR}/startscript.txt`, text: script ?? startScript(demoFile) },
+  ];
 }
 
-// The engine accepts a cached archive only if its file has the cached mtime, and WORKERFS
-// gives a mounted file the time of the mount.
+// Of runFiles: LuaUI's own, which nothing else of the engine reads.
+export const isLuaUIFile = ({ path }) => path.startsWith(`${LUAUI_DIR}/`);
+
+function writeText(FS, path, text) {
+  FS.mkdirTree(dirname(path));
+  FS.writeFile(path, text);
+}
+
+// files: runFiles.
+export function writeTexts({ FS }, { files, settings }) {
+  for (const { path, text } of files) writeText(FS, path, text);
+  writeText(FS, `${WRITE_DIR}/springsettings.cfg`, springSettings(settings));
+}
+
+// links: name -> target, in the write directory.
+export function writeRunFiles(module, { links, files, settings, archiveCache }) {
+  const { FS } = module;
+  FS.mkdirTree(WRITE_DIR);
+  for (const [name, target] of Object.entries(links)) FS.symlink(target, `${WRITE_DIR}/${name}`);
+  writeTexts(module, { files, settings });
+  if (archiveCache) writeText(FS, CACHE_PATH, archiveCache);
+}
+
+const ARCHIVE = /\.sd[7pz]$/;
+
+// The paths of the archives in read-only mounts ({mount: [{name}]}).
+export const archivesIn = (mounts) =>
+  Object.entries(mounts).flatMap(([mount, blobs]) =>
+    blobs.filter(({ name }) => ARCHIVE.test(name)).map(({ name }) => `${mount}/${name}`),
+  );
+
+// The engine reads an archive again if its file has another mtime than the archive cache or, in a
+// snapshot, its memory says, and WORKERFS gives a mounted file the time of the mount.
 export function stampArchives(module, seconds, paths) {
   for (const path of paths) module.FS.utime(path, seconds * 1000, seconds * 1000);
 }

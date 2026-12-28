@@ -30,6 +30,18 @@ export const ALL_AHEAD = { ahead: PACK_GROUPS, background: [], later: [] };
 // setup: a skirmish's (skirmish/setup.mjs) or {game, map} alone.
 export const packGroupsFor = (setup) => (setup.ais && !setup.scenario ? skirmish(setup) : ANY_GAME);
 
+// For a game that goes on from a snapshot, which carries what it reads first: nothing is fetched
+// ahead. What is not stored comes while it runs: what the renderer draws with, then the rest.
+export const afterResume = ({ ahead, bundles, background, ...plan }, stored) => ({
+  ...plan,
+  ahead: ahead.filter((e) => stored.has(e.path)),
+  bundles: [],
+  background: [
+    ...background,
+    ...(bundles.length > 0 ? bundles : ahead.filter((e) => !stored.has(e.path))),
+  ],
+});
+
 const packEntry = ({ sha256, size, packed, members }) => ({
   path: packPath(sha256),
   stamp: sha256,

@@ -120,6 +120,7 @@ export { CONTACT_FLOATS } from "./overlays/unit-contacts.ts";
 export type { UnitMark, UnitMarks } from "./overlays/unit-marks.ts";
 export type { WreckPlate, WreckTable } from "./overlays/wreck-plates.ts";
 export { type Answer, AnswerChannel, AnswerStatus } from "./reader/answer-channel.ts";
+export { AssetChannel } from "./reader/asset-channel.ts";
 export { compactBlockCopy } from "./reader/block-copy.ts";
 export {
   CommandChannel,

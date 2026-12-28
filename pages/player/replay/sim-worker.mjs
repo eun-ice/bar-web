@@ -14,7 +14,11 @@
 //   setup          a skirmish setup: that game, no replay at all
 //   spectate       the relay's game socket; with play: true as a player; handover: {script, battle}
 //   defaultSettings  engine settings the manifest's own override key by key
+//   interfaceSettings  the settings that BAR's LuaUI keeps, under the default ones: a running
+//                  game may change them, so a snapshot fits whatever they are
 //   memoryCensus   true: count the workers this worker makes (memory/census.mjs)
+//   snapshots      false: load, even where the data host has a snapshot of the game (player/snapshot/)
+//   takeSnapshot   {settleMs}: load, answer {snapshot: Blob} once the game has run so long, go on
 //   warm           true: only download what such a run would, answer {done: {warmed}}
 // Messages to the page: {phase}, {log: [lines]}, {progress}, {line: "lost" | "back"} (line.mjs),
 // {done: result}, {error, step, file, reason} (load-error.mjs), {news: port}, on which the
@@ -30,9 +34,14 @@ import { WASM32, WASM64 } from "../../ui/engine-support.mjs";
 import { configWatcher } from "../barui/config-watch.mjs";
 import { startScript } from "../data/demo.mjs";
 import { gunzip } from "../data/gzip.mjs";
-import { packagePath, parseSdp } from "../data/rapid.mjs";
+import { parseSdp } from "../data/rapid.mjs";
 import { censusOf, installCensus } from "../memory/census.mjs";
 import { HOST_PORT, startScriptOf } from "../skirmish/setup.mjs";
+import { bringSnapshot, describeRun, snapshotFor } from "../snapshot/find.mjs";
+import { partsOf, sizeByPieces } from "../snapshot/pieces.mjs";
+import { gameGoesOn, resumeFrom, snapshotConfig } from "../snapshot/resume.mjs";
+import { bakedSetup, commanderToTell } from "../snapshot/side.mjs";
+import { gameLoaded, planSnapshot, takeSnapshot } from "../snapshot/take.mjs";
 import {
   networkClientSettings,
   spectatedGame,
@@ -84,6 +93,7 @@ import {
   gameContent,
   mapEntry,
   replayContent,
+  resumedContent,
   startEntries,
 } from "./replay-content.mjs";
 import { engineMismatch, requestInfo } from "./replay-link.mjs";
@@ -95,12 +105,13 @@ import { storeFetch } from "./store-fetch.mjs";
 import { createCaller, createShared } from "./sync-bridge.mjs";
 import { expectedUntil, LiveSync, simSummary, verify } from "./sync-check.mjs";
 import { MODELS_BATCH } from "./warm-up.mjs";
-import { workerSettings } from "./workers.mjs";
+import { poolThreads, workerSettings } from "./workers.mjs";
 
 const PACKAGE_FILE = /^packages\/([0-9a-f]{32})\.sdp$/;
 const LOG_FLUSH_MS = 250;
 const PROGRESS_MS = 1000;
 const CONFIG_MS = 1000;
+const LAZY_BYTES = 1e6; // an engine file above this is not brought for a resumed game
 
 const pendingLog = [];
 let onLogLine = () => {};
@@ -169,6 +180,30 @@ async function prepareFiles(dir, mounts, { onPhase = phase, onPlanned = () => {}
   return { download, mounts: files, openSeconds: (performance.now() - started) / 1000 };
 }
 
+// The engine's own files for a game that goes on from a snapshot: it has read the large ones and
+// the textures, so each of these is fetched only when it is read again, by the blocking
+// `helper.call`, which is set once there is a helper.
+async function prepareResumed(dir, mounts) {
+  const helper = { call: null };
+  const isLazy = (file) => file.size > LAZY_BYTES || isTexture(file.path);
+  const only = (wanted) =>
+    Object.fromEntries(Object.entries(mounts).map(([mount, all]) => [mount, all.filter(wanted)]));
+  const files = await prepareFiles(
+    dir,
+    only((file) => !isLazy(file)),
+  );
+  const entries = cacheEntries(only(isLazy));
+  const lazy = byMount(
+    entries,
+    entries.map((entry) => lazyFile(entry.size, [], () => new Blob([helper.call(entry)]))),
+  );
+  const all = Object.keys(mounts).map((mount) => [
+    mount,
+    [...(files.mounts[mount] ?? []), ...(lazy[mount] ?? [])],
+  ]);
+  return { ...files, mounts: Object.fromEntries(all), helper };
+}
+
 // With a game package in the /content mount, the engine gets its archive cache.
 async function manifestInputs(manifest) {
   if (!manifest.expected) throw new Error("no replay: the engine's manifest names none of its own");
@@ -185,7 +220,7 @@ async function manifestInputs(manifest) {
   const byName = new Map(content.map((f) => [f.name, f.data]));
   const sdpFiles = parseSdp(await gunzip(sdp.data));
   const cache = await gameCache(md5, sdpFiles, (path) => byName.get(path));
-  return { ...inputs, sdpFiles, cache, archives: [packageArchive(md5)] };
+  return { ...inputs, sdpFiles, cache };
 }
 
 async function openSource(spec, cacheDir) {
@@ -216,10 +251,41 @@ async function linkInputs(manifest, request) {
   return { info, ...inputs };
 }
 
-function setupInputs(manifest, request, setup = request.setup) {
-  return sourceInputs(manifest, request.source, setup, (source, options) =>
-    gameContent(source, setup, options),
-  );
+function setupInputs(manifest, request, { setup = request.setup, ...options } = {}) {
+  const load = (source, contentOptions) => gameContent(source, setup, contentOptions);
+  return sourceInputs(manifest, request.source, setup, load, options);
+}
+
+// A game that goes on from a snapshot waits for none of its content: the snapshot carries what is
+// read first (snapshot/pieces.mjs), and the rest comes while the game runs. The engine waits for a
+// file that it opens before.
+async function resumedInputs(manifest, request) {
+  const { base } = request.source;
+  const cacheDir = await openCache(CACHE_NAME);
+  const contentDir = await openContent(cacheDir);
+  const files = await prepareResumed(cacheDir, manifest.mounts);
+  phase("content");
+  const source = await openSource(request.source, contentDir);
+  const content = await resumedContent(source, request.setup);
+  files.mounts[CONTENT_MOUNT] = content.blobs;
+  files.content = { source: "http", game: content.game, lazy: true, ...source.stats() };
+  return { ...lazyInputs(content, base), files };
+}
+
+const mountedPath = ({ path }) => `${CONTENT_MOUNT}/${path}`;
+
+// A map that is not stored yet, with the parts of it that the snapshot carries.
+function withMapParts({ lazyMap, ...inputs }, pieces) {
+  if (!lazyMap) return { ...inputs, lazyMap };
+  const path = mountedPath(lazyMap.entry);
+  const entry = { ...lazyMap.entry, size: sizeByPieces(pieces, path) };
+  return { ...inputs, lazyMap: { entry, parts: partsOf(pieces, path) } };
+}
+
+// A pool file that the snapshot carries, or null.
+function carriedFile(pieces, entry) {
+  const piece = pieces.find(({ path }) => path === mountedPath(entry));
+  return piece ? new Blob([piece.bytes]) : null;
 }
 
 // Game version and map come from the online page's handover.
@@ -227,7 +293,7 @@ function spectateInputs(manifest, request) {
   phase("resolve");
   const game = spectatedGame(request.handover?.battle);
   log(`[spectate] ${game.game} on ${game.map.name}`);
-  return setupInputs(manifest, request, game);
+  return setupInputs(manifest, request, { setup: game });
 }
 
 // What the start `wanted` ({game, map, replay?}) still has to download, in bytes.
@@ -243,30 +309,17 @@ async function startBytes(sourceSpec, content, wanted) {
   return missingBytes(content, entries, fetchFn);
 }
 
-// load: replay-content.mjs replayContent or gameContent.
-async function sourceInputs(manifest, sourceSpec, wanted, load) {
+// load: replay-content.mjs replayContent or gameContent. prepare: the engine's own files.
+async function sourceInputs(manifest, sourceSpec, wanted, load, { prepare = prepareFiles } = {}) {
   const dir = await openCache(CACHE_NAME);
   const content = await openContent(dir);
-  const bring = () => broughtInputs(manifest, sourceSpec, { dir, content }, load);
+  const bring = () => broughtInputs(manifest, sourceSpec, { dir, content }, load, prepare);
   if (sourceSpec.kind !== "http" || heldInMemory()) return bring();
   return withRoom(content, () => startBytes(sourceSpec, content, wanted), bring, { onNote: note });
 }
 
 const tellPlan = (plan, programBytes) =>
   postMessage({ plan: { ...plan, bytes: plan.bytes + programBytes } });
-
-// The engine's own files come beside the game's, whose steps the page shows. `programBytes`: what the
-// program takes. The browser's cache keeps it, and most likely has it when the store has the rest.
-function engineFilesBeside(dir, manifest) {
-  const asked = programBytesOf(manifest, location.href);
-  let planned;
-  const missing = new Promise((resolve) => {
-    planned = ({ plannedFiles }) => resolve(plannedFiles);
-  });
-  const files = prepareFiles(dir, manifest.mounts, { onPhase: () => {}, onPlanned: planned });
-  files.catch(() => planned({ plannedFiles: 0 })); // told where it is waited for
-  return { files, programBytes: missing.then((n) => (n > 0 ? asked : 0)) };
-}
 
 async function broughtInputs(manifest, sourceSpec, { dir, content: contentDir }, load) {
   const { files: engineFiles, programBytes } = engineFilesBeside(dir, manifest);
@@ -279,14 +332,6 @@ async function broughtInputs(manifest, sourceSpec, { dir, content: contentDir },
     load(source, { lazy, onPlan: async (plan) => tellPlan(plan, await programBytes) }),
   ]);
   files.programBytes = await programBytes;
-  const fallback = lazy ? fallbackEntries(content.packageEntries, sourceSpec.base) : null;
-  const copies = withUrls(content.copies, sourceSpec.base);
-  const gameFiles = () =>
-    new Map([
-      ...fileIndex(content.sdpFiles, new Map([...fallback, ...copies])),
-      ...withUrls(previewEntries(content.sdpFiles), sourceSpec.base),
-    ]);
-  const whenIdle = (e) => ({ ...e, url: entryUrl(sourceSpec.base, e), priority: "low" });
   files.mounts[CONTENT_MOUNT] = content.blobs;
   files.content = {
     source: sourceSpec.kind,
@@ -301,18 +346,26 @@ async function broughtInputs(manifest, sourceSpec, { dir, content: contentDir },
     expected: content.expected,
     files,
     demoFile: content.demoFile,
-    sdpFiles: content.sdpFiles,
     cache: content.cache,
-    archives: [
-      packageArchive(content.game.package),
-      ...(content.knownMap ? [`${CONTENT_MOUNT}/maps/${content.mapFile}`] : []),
-    ],
-    lazyMap: content.lazyMap && {
-      ...content.lazyMap,
-      entry: { ...content.lazyMap.entry, url: entryUrl(sourceSpec.base, content.lazyMap.entry) },
-    },
+    ...(lazy ? lazyInputs(content, sourceSpec.base) : { sdpFiles: content.sdpFiles }),
+  };
+}
+
+// The files that come while the engine runs, and those it may ask for.
+function lazyInputs(content, base) {
+  const fallback = fallbackEntries(content.packageEntries, base);
+  const copies = withUrls(content.copies, base);
+  const { lazyMap } = content;
+  const withUrl = (e) => ({ ...e, url: entryUrl(base, e) });
+  const whenIdle = (e) => ({ ...withUrl(e), priority: "low" });
+  return {
+    sdpFiles: content.sdpFiles,
+    lazyMap: lazyMap && { ...lazyMap, entry: withUrl(lazyMap.entry) },
     fallback,
-    gameFiles: fallback && gameFiles(),
+    gameFiles: new Map([
+      ...fileIndex(content.sdpFiles, new Map([...fallback, ...copies])),
+      ...withUrls(previewEntries(content.sdpFiles), base),
+    ]),
     // after the program, and the files that the engine waits for
     background: content.background.map(whenIdle),
     later: content.later.map(whenIdle),
@@ -373,9 +426,6 @@ function sleepControl(module) {
   return Number(module._bar_sleep_control?.() ?? 0);
 }
 
-// (archive-cache.mjs)
-const packageArchive = (packageMd5) => `${CONTENT_MOUNT}/${packagePath(packageMd5)}`;
-
 async function skirmishStart(mounts, demoFile) {
   const demo = demoBlob(mounts, demoFile);
   if (!demo) throw new Error(`the replay ${demoFile} is not among the files`);
@@ -426,6 +476,7 @@ function startEngine(createEngine, setup) {
     print: logEngine,
     printErr: logEngine,
     preRun: [(m) => setup.prepare(m)],
+    ...(setup.initialized ? { onRuntimeInitialized: () => setup.initialized(config) } : {}),
     onExit: (code) => resolveExit({ code }),
     onAbort: (reason) => resolveExit({ abort: String(reason) }),
   };
@@ -447,12 +498,12 @@ const helperFailure = (message) =>
 
 // The helper (fallback-worker.mjs) serves the background files, the engine's blocking lookups
 // and the page's game-files reads (game-files.mjs). stop() resolves null if it does not answer in time.
-// onStored(path) hears of each file that is stored from then on.
+// onArrived(path) hears of each file that is stored from then on, or that could not be fetched.
 async function startFallbackHelper(
   limits,
-  { background, later },
+  { background, later, resumed = false },
   gameFiles,
-  onStored,
+  onArrived,
   source,
   known,
 ) {
@@ -472,13 +523,14 @@ async function startFallbackHelper(
   const keep = (files) => {
     for (const { path, file } of files) {
       stored.set(path, file);
-      onStored(path);
+      onArrived(path);
     }
   };
   const ready = new Promise((resolve, reject) => {
     helper.onerror = ({ message }) => reject(helperFailure(message)); // nothing once it is ready
     helper.onmessage = ({ data }) => {
       if (data.stored) keep(data.stored);
+      else if (data.failed) onArrived(data.failed);
       else if (data.ready) resolve();
       else if (data.stopped) stopped(data.stopped);
       else if (data.note) note(data.note);
@@ -487,7 +539,7 @@ async function startFallbackHelper(
   const { kind, base, fallbacks } = source;
   const content = { kind, base, ...(fallbacks ? { fallbacks } : {}) };
   const memory = heldInMemory();
-  const message = { shared, limits, background, later, source: content, known, memory };
+  const message = { shared, limits, background, later, resumed, source: content, known, memory };
   helper.postMessage(
     { ...message, gameFiles: { port: port1, index: gameFiles }, news: news.port2 },
     [port1, news.port2],
@@ -497,6 +549,7 @@ async function startFallbackHelper(
     pagePort: port2,
     call: createCaller(shared, (entry) => helper.postMessage(entry)),
     stored: (entry) => stored.get(entry.path) ?? null,
+    begin: () => helper.postMessage({ begin: true }), // the background of a resumed game
     tidy: () => helper.postMessage({ tidy: true }),
     stop: () => helperSummary(helper, summary, HELPER_STOP_MS),
   };
@@ -557,6 +610,19 @@ function failFetch(error, entry) {
     reason: error.reason,
   });
 }
+
+// A lazily fetched file's failure is a failed read to the engine.
+const EIO = 29;
+const failingAsRead =
+  ({ FS }, call) =>
+  (entry) => {
+    try {
+      return call(entry);
+    } catch (error) {
+      failFetch(error, entry);
+      throw new FS.ErrnoError(EIO);
+    }
+  };
 
 async function manifestOf(manifestUrl, arch, request) {
   const resolved = resolvedManifest(await fetchJson(manifestUrl), manifestUrl, {
@@ -648,27 +714,82 @@ function engineAhead(manifest) {
   };
 }
 
-async function run(request) {
-  const { manifest: manifestUrl, defaultSettings } = request;
+// What stands in for the game's LuaUI: its entry file, and the texts it finds in the write directory.
+async function luaUIOf(request, settings, startUnit) {
+  const luaUI = luaUIReplacement(luaUIModeOf(request), settings, {
+    ...request.uiOptions,
+    autoReady: request.placeStart !== true,
+    netPlayer: request.play === true,
+    startUnit,
+  });
+  const files = await Promise.all(
+    (luaUI?.files ?? []).map(async ({ path, text, url }) => ({
+      path,
+      text: text ?? (await fetchText(url)),
+    })),
+  );
+  return { entry: luaUI?.entry, texts: { luaUIHandler: luaUI?.handler, luaUIFiles: files } };
+}
+
+// (snapshot/description.mjs) Without LuaUI and its settings: it is loaded where the game goes on.
+function describeSetup(request, manifest, engineArguments) {
+  const files = engineFs.runFiles({ script: startScriptOf(bakedSetup(request.setup)) });
+  return describeRun({
+    enginePackage: manifest.id,
+    arch: manifest.arch,
+    args: engineArguments,
+    settings: engineFs.runSettings(request.defaultSettings, manifest.settings),
+    files: files.filter((file) => !engineFs.isLuaUIFile(file)),
+  });
+}
+
+function findSnapshotOf(request, description, settings) {
+  const { source, snapshots, takeSnapshot: taking, hostRoom: hosting } = request;
+  if (!description || snapshots === false || taking || hosting || source.kind !== "http")
+    return null;
+  const contentBase = new URL(source.base, location.href).href;
+  return snapshotFor(description, { contentBase, threads: poolThreads(settings) });
+}
+
+// The files of a run, and the snapshot that it goes on from, or null for a load.
+async function gameInputs(manifest, request, description, settings) {
+  const found = await findSnapshotOf(request, description, settings);
+  if (found) {
+    mark("snapshot-found");
+    const refused = (error) => note(`no start from the snapshot: ${errorText(error)}`);
+    const bringing = bringSnapshot(found, refused, { onProgress: snapshotProgress(found.bytes) });
+    const inputs = await resumedInputs(manifest, request);
+    const snapshot = await bringing;
+    mark("snapshot-read");
+    if (snapshot) return { inputs: withMapParts(inputs, snapshot.state.pieces), snapshot };
+  }
+  return { inputs: await runInputs(manifest, request), snapshot: null };
+}
+
+function snapshotProgress(plannedBytes) {
+  const tell = progressReports(postMessage, { batch: "snapshot" });
+  return (receivedBytes) => {
+    const finished = receivedBytes >= plannedBytes;
+    tell({ plannedFiles: 1, plannedBytes, receivedBytes, finished });
+  };
+}
+
+// A snapshot is made of the setup that its description names.
+const askedRun = (request) =>
+  request.takeSnapshot ? { ...request, setup: bakedSetup(request.setup) } : request;
+
+async function run(asked) {
+  const request = askedRun(asked);
+  const { manifest: manifestUrl, defaultSettings, interfaceSettings } = request;
   const timings = { started: performance.now() };
   const arch = request.arch ?? WASM64;
   const splat = await requireSplatFix(arch);
   const manifest = await manifestOf(manifestUrl, arch, request);
   log(`[engine] ${arch} build`);
   const ahead = engineAhead(manifest);
-  const [widget, inputs] = await Promise.all([
-    fetchText(manifest.widget),
-    runInputs(manifest, request),
-  ]);
-  if (inputs.refusal) return { replayInfo: inputs.info, refused: true, error: inputs.refusal };
-  const { files } = inputs;
   const live = request.skirmish || request.setup || request.spectate;
-  const expected = live
-    ? { replay: null, lastFrame: SKIRMISH_FRAMES, demo: [] }
-    : expectedUntil(inputs.expected, request.frames);
-  const script = await liveScript(request, files.mounts, inputs.demoFile);
   const settings = {
-    ...engineFs.runSettings(defaultSettings, manifest.settings),
+    ...engineFs.runSettings({ ...interfaceSettings, ...defaultSettings }, manifest.settings),
     ...(request.spectate ? networkClientSettings() : {}),
     ...workerSettings({
       requested: request.workers,
@@ -676,18 +797,24 @@ async function run(request) {
       cores: navigator.hardwareConcurrency,
     }),
   };
-  const luaUI = luaUIReplacement(luaUIModeOf(request), settings, {
-    ...request.uiOptions,
-    autoReady: request.placeStart !== true,
-    netPlayer: request.play === true,
+  const engineArguments = engineFs.engineArguments(manifest.dataDir, {
+    onlyLocal: !request.spectate && !request.hostRoom,
   });
-  const luaUIFiles = await Promise.all(
-    (luaUI?.files ?? []).map(async ({ path, text, url }) => ({
-      path,
-      text: text ?? (await fetchText(url)),
-    })),
-  );
-  if (luaUI && inputs.sdpFiles)
+  const description = request.setup
+    ? await describeSetup(request, manifest, engineArguments)
+    : null;
+  const [widget, { inputs, snapshot }] = await Promise.all([
+    fetchText(manifest.widget),
+    gameInputs(manifest, request, description, settings),
+  ]);
+  if (inputs.refusal) return { replayInfo: inputs.info, refused: true, error: inputs.refusal };
+  const { files } = inputs;
+  const expected = live
+    ? { replay: null, lastFrame: SKIRMISH_FRAMES, demo: [] }
+    : expectedUntil(inputs.expected, request.frames);
+  const luaUI = await luaUIOf(request, settings, snapshot && commanderToTell(request.setup));
+  const script = await liveScript(request, files.mounts, inputs.demoFile);
+  if (luaUI.entry && inputs.sdpFiles)
     files.mounts[CONTENT_MOUNT] = await withLuaUIStub(
       files.mounts[CONTENT_MOUNT],
       inputs.sdpFiles,
@@ -724,46 +851,56 @@ async function run(request) {
             inputs.background ?? [],
           ),
           later: inputs.later ?? [],
+          resumed: snapshot !== null,
         },
         inputs.gameFiles,
         (path) => path === inputs.lazyMap?.entry.path && mapStored(),
         request.source,
-        [...inputs.fallback.values()].filter((e) => isFetched(e.name)),
+        // checked while the engine loads: LuaUI's few reads would wait for it
+        snapshot ? [] : [...inputs.fallback.values()].filter((e) => isFetched(e.name)),
       )
     : null;
   mark("helper");
   if (inputs.lazyMap) files.mounts[CONTENT_MOUNT].push(lazyMapBlob(inputs.lazyMap, helper));
   if (!inputs.lazyMap || helper.stored(inputs.lazyMap.entry)) mapStored();
+  const runFiles = engineFs.runFiles({
+    ...luaUI.texts,
+    widget,
+    speed: manifest.speed,
+    stopFrame: request.frames,
+    demoFile: inputs.demoFile,
+    script,
+  });
+  const written = { files: runFiles, settings };
+  const carried = (entry) => snapshot && carriedFile(snapshot.state.pieces, entry);
   const blockCache = manifest.blockCache ? createBlockCache(manifest.blockCache) : null;
   const engine = startEngine(createEngine, {
     wasm: manifest.wasm,
     program: program(manifest, ahead.compiled, files.programBytes),
-    memory: engineMemory({ arch, phone: request.phone }),
-    arguments: engineFs.engineArguments(manifest.dataDir, {
-      onlyLocal: !request.spectate && !request.hostRoom,
-    }),
+    memory: snapshot ? snapshotConfig(snapshot) : engineMemory({ arch, phone: request.phone }),
+    arguments: engineArguments,
     websocket: request.spectate,
+    initialized: request.takeSnapshot ? planSnapshot : undefined,
     prepare: (m) => {
+      const call = helper && failingAsRead(m, waitingNoted(helper.call));
       for (const [mount, blobs] of Object.entries(files.mounts))
         engineFs.mountReadOnly(m, mount, blobs);
-      engineFs.writeRunFiles(m, {
-        links: manifest.links,
-        widget,
-        speed: manifest.speed,
-        stopFrame: request.frames,
-        settings,
-        demoFile: inputs.demoFile,
-        script,
-        archiveCache: inputs.cache,
-        luaUIHandler: luaUI?.handler,
-        luaUIFiles,
-      });
-      if (inputs.cache) engineFs.stampArchives(m, ARCHIVE_MTIME, inputs.archives);
+      if (files.helper) files.helper.call = call;
+      if (snapshot) {
+        resumeFrom(snapshot, m, poolThreads(settings));
+        engineFs.writeTexts(m, written);
+      } else
+        engineFs.writeRunFiles(m, {
+          ...written,
+          links: manifest.links,
+          archiveCache: inputs.cache,
+        });
+      engineFs.stampArchives(m, ARCHIVE_MTIME, engineFs.archivesIn(files.mounts));
       if (helper)
         fallback = installFallback(m, {
           entries: inputs.fallback,
           fetchFile: waitingNoted(helper.call),
-          stored: helper.stored,
+          stored: (entry) => carried(entry) ?? helper.stored(entry),
           onFailure: failFetch,
           origin: timings.started,
           standIn: textureStandIn,
@@ -778,6 +915,7 @@ async function run(request) {
     },
   });
   const module = await engine.ready;
+  if (snapshot) await gameGoesOn(module);
   if (request.spectate) watchGameSocket(module);
   const hosting = request.hostRoom ? hostFriends(module, request.hostRoom) : null;
   const gameFiles = helper?.pagePort ?? null;
@@ -792,8 +930,16 @@ async function run(request) {
     },
     gameFiles ? [gameFiles] : [],
   );
+  if (snapshot) helper.begin();
   timings.engineStarted = performance.now();
   phase("engine");
+  if (request.takeSnapshot)
+    await postSnapshot(
+      module,
+      { description, threads: poolThreads(settings) },
+      { folder: `${CONTENT_MOUNT}/`, blockSize: manifest.blockCache?.blockSize ?? 1 },
+      request.takeSnapshot,
+    );
   const watcher = watchProgress(module, expected);
   const configTimer = live ? watchBarConfig(module, () => timings.firstFrame !== undefined) : null;
   const exit = await engine.exited;
@@ -814,6 +960,21 @@ async function run(request) {
     result.files.fallback = { ...fallbackSummary(fallback.report()), helper: helperSummary };
   result.settings = settings;
   return inputs.info ? { replayInfo: inputs.info, ...result } : result;
+}
+
+// The page reads what its renderer reads first, and answers through the port.
+function pageReadsFirst() {
+  const { port1, port2 } = new MessageChannel();
+  postMessage({ readFirst: port2 }, [port2]);
+  return new Promise((resolve) => {
+    port1.onmessage = resolve;
+  });
+}
+
+async function postSnapshot(module, made, content, { settleMs }) {
+  await gameLoaded(module, renderInterface(module), settleMs);
+  const parts = await takeSnapshot(module, made, content, pageReadsFirst);
+  postMessage({ snapshot: new Blob(parts) });
 }
 
 // Emscripten's SOCKFS "close" event. A network client's engine does not time out

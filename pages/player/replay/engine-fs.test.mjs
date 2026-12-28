@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  archivesIn,
   countReads,
   engineArguments,
   lastFrameOf,
@@ -8,6 +9,7 @@ import {
   REDUCED_SETTINGS,
   readFrom,
   replayConfig,
+  runFiles,
   runSettings,
   springSettings,
   startScript,
@@ -94,23 +96,25 @@ function fakeModule() {
   return { files, module: { FS } };
 }
 
-const run = { links: {}, widget: "W", speed: 0, settings: {}, demoFile: "d" };
+const run = { widget: "W", speed: 0, demoFile: "d" };
+const writeRun = (module, options) =>
+  writeRunFiles(module, { links: {}, settings: {}, files: runFiles(options) });
 
 test("the LuaUI stub's handler is written to the write directory when the run has the stub", () => {
   const stubbed = fakeModule();
-  writeRunFiles(stubbed.module, {
+  writeRun(stubbed.module, {
     ...run,
     luaUIHandler: { path: "LuaUI/viewer_main.lua", text: "sync_logger.lua" },
   });
   assert.match(stubbed.files["/write/LuaUI/viewer_main.lua"], /sync_logger\.lua/);
   const plain = fakeModule();
-  writeRunFiles(plain.module, run);
+  writeRun(plain.module, run);
   assert.equal(plain.files["/write/LuaUI/viewer_main.lua"], undefined);
 });
 
 test("our LuaUI files are written to the write directory, in their folders", () => {
   const { files, module } = fakeModule();
-  writeRunFiles(module, {
+  writeRun(module, {
     ...run,
     luaUIFiles: [
       { path: "LuaUI/Widgets/ours.lua", text: "ours" },
@@ -165,4 +169,16 @@ test("reads are counted, and told about every 50 MB", () => {
   for (let i = 0; i < 6; i++) module.WORKERFS.stream_ops.read({ node: "a file" });
   assert.deepEqual(told, [60e6, 120e6]);
   assert.equal(counts().bytes, 120e6);
+});
+
+test("the archives of the mounts are the maps, packages and the engine's own", () => {
+  const mounts = {
+    "/content": [{ name: "maps/a.sd7" }, { name: "packages/b.sdp" }, { name: "pool/01/2.gz" }],
+    "/engine": [{ name: "base/c.sdz" }],
+  };
+  assert.deepEqual(archivesIn(mounts), [
+    "/content/maps/a.sd7",
+    "/content/packages/b.sdp",
+    "/engine/base/c.sdz",
+  ]);
 });

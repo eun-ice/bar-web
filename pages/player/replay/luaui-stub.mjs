@@ -78,13 +78,14 @@ export function stubOfSize(size, stub = ENTRY_STUB) {
   return size < stub.length ? null : stub + " ".repeat(size - stub.length);
 }
 
-// `blobs` with the pool file of the game's luaui.lua replaced by the stub; unchanged when the
-// game has none.
+// `blobs` with the stub as the pool file of the game's luaui.lua, which may not be among them yet;
+// unchanged when the game has none.
 export async function withLuaUIStub(blobs, sdpFiles, entryFile = ENTRY_STUB) {
   const entry = sdpFiles.find((f) => f.name.toLowerCase() === LUAUI_ENTRY);
   const stub = entry && stubOfSize(entry.size, entryFile);
   const path = entry && poolPath(entry.md5);
-  if (stub === null || !blobs.some((b) => b.name === path)) return blobs;
+  if (!stub) return blobs;
   const data = new Blob([await gzipText(stub)]);
+  if (!blobs.some((b) => b.name === path)) return [...blobs, { name: path, data }];
   return blobs.map((b) => (b.name === path ? { ...b, data } : b));
 }
