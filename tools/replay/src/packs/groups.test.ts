@@ -36,6 +36,11 @@ test("unit scripts are ahead though no traced game opened them, their sources ar
   assert.deepEqual(groups.rest, ["scripts/Units/a.bos"]);
 });
 
+test("what only a player who places a start opens is ahead", () => {
+  const name = "luaui/Include/mission_options.lua";
+  assert.deepEqual(groupsOf([file(name)], []).code, [name]);
+});
+
 test("a unit's model lies beside its wreck's, and a file of two names is there once", () => {
   const names = ["objects3d/tank.s3o", "objects3d/plane.s3o", "objects3d/tank_dead.s3o"];
   const files = [...names.map((name) => file(name)), file("objects3d/copy.s3o", names[1])];

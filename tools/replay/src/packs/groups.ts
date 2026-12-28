@@ -23,7 +23,12 @@ const PAGE_FILES = ["modinfo.lua", "luaui.lua"];
 // nothing may wait. Its .bos is only the source of the .cob beside it.
 const isUnitScript = (name: string) => name.startsWith("scripts/") && extname(name) !== ".bos";
 
-const isAhead = (name: string) => PAGE_FILES.includes(name) || isUnitScript(name);
+// Opened by the panels of a player who places a start, whom the traced games of AIs have not.
+// Ref: game luaui/Widgets/gui_pregameui.lua
+const PLACING_FILES = ["luaui/include/mission_options.lua"];
+
+const isAhead = (name: string) =>
+  PAGE_FILES.includes(name) || PLACING_FILES.includes(name) || isUnitScript(name);
 
 const orderKey = (name: string) =>
   [extname(name), basename(name).replace(/_dead(?=\.)/, ""), name].join("\0");
