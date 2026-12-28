@@ -16,13 +16,17 @@ export const PHONE_SWITCHES = [
 ];
 
 // BAR's own settings window comes last, as it is laid out for a mouse.
-export function settingRows(ranges) {
+export function settingRows(ranges, quality) {
   const switches = RANGE_TOGGLES.filter((t) => PHONE_SWITCHES.includes(t.name)).map((t) => ({
     id: `switch:${t.name}`,
     label: t.label,
     on: ranges.isOn(t.name),
   }));
-  return [...switches, { id: "bar-settings", label: "All of BAR's settings" }];
+  return [
+    { id: "quality", label: "Graphics quality", value: quality.name() },
+    ...switches,
+    { id: "bar-settings", label: "All of BAR's settings" },
+  ];
 }
 
 // `fullscreen` is null where the browser has none for a page (iPhone) or the page is an app.
@@ -44,10 +48,12 @@ export function createMenuActions({
   minimap,
   frameInfo = null,
   ranges = null,
+  quality = null,
   fullscreen = null,
 }) {
   const actions = {
     "bar-settings": () => send("toggle options"),
+    quality: () => quality?.toggle(),
     pause: () => act("pause"), // toggles
     minimap: () => minimap?.show(!minimap.visible),
     frame: () => frameInfo?.toggle(),
@@ -71,17 +77,23 @@ const button = (label, onclick, className = "") =>
     onclick,
   });
 
-const switchButton = (row, onclick) => {
+const isSwitch = (row) => "on" in row;
+
+// A row that shows its state: a switch's On or Off, or a setting's value.
+const stateButton = (row, onclick) => {
   const b = button("", onclick, "phone-switch");
-  b.setAttribute("aria-pressed", String(row.on));
+  if (isSwitch(row)) b.setAttribute("aria-pressed", String(row.on));
   b.append(
     element("span", { textContent: row.label }),
-    element("span", { className: "phone-switch-state", textContent: row.on ? "On" : "Off" }),
+    element("span", {
+      className: "phone-switch-state",
+      textContent: row.value ?? (row.on ? "On" : "Off"),
+    }),
   );
   return b;
 };
 
-// Settings switches flip in place, other rows close the menu.
+// Settings with a state change in place, other rows close the menu.
 export function mountMenu(root, { rows, act, leave, settings = () => [], sliders = () => null }) {
   const list = element("div", { className: "phone-list" });
   const panel = sheet([list]);
@@ -102,8 +114,8 @@ export function mountMenu(root, { rows, act, leave, settings = () => [], sliders
     onRows = false;
     list.replaceChildren(
       ...settings().map((row) =>
-        "on" in row
-          ? switchButton(row, () => {
+        isSwitch(row) || "value" in row
+          ? stateButton(row, () => {
               act(row.id);
               showSettings();
             })

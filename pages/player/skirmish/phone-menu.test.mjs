@@ -71,11 +71,14 @@ const rangesWith = (...on) => {
   };
 };
 
-test("the settings list: the phone's switches with their state, BAR's window last", () => {
-  const rows = settingRows(rangesWith("attackrange", "metalspots"));
+const lowQuality = { name: () => "Low" };
+
+test("the settings list: quality first, the phone's switches, BAR's window last", () => {
+  const rows = settingRows(rangesWith("attackrange", "metalspots"), lowQuality);
   assert.deepEqual(
-    rows.map((r) => [r.id, r.on]),
+    rows.map((r) => [r.id, r.value ?? r.on]),
     [
+      ["quality", "Low"],
       ["switch:attackrange", true],
       ["switch:defencerange", false],
       ["switch:allydefence", false],
@@ -94,6 +97,12 @@ test("a switch flips its setting", () => {
   act("switch:sensorrange");
   assert.equal(ranges.isOn("metalvalues"), false);
   assert.equal(ranges.isOn("sensorrange"), true);
+});
+
+test("the quality row changes the quality", () => {
+  let toggled = 0;
+  createMenuActions({ send() {}, quality: { toggle: () => toggled++ } })("quality");
+  assert.equal(toggled, 1);
 });
 
 // The few DOM calls the menu makes.

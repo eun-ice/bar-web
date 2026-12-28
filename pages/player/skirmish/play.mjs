@@ -52,6 +52,7 @@ import { createMenuActions, menuRows, mountMenu, settingRows } from "./phone-men
 import { createCommandPresses, mountPhoneOrders } from "./phone-orders.mjs";
 import { mountPhonePaused } from "./phone-paused.mjs";
 import { mountPlayers } from "./phone-players.mjs";
+import { phoneQuality } from "./phone-quality.mjs";
 import { mountPhoneResources } from "./phone-resources.mjs";
 import { PLAYER_TEAM } from "./setup.mjs";
 import { createOrderPad } from "./touch-orders.mjs";
@@ -194,16 +195,19 @@ function mountPhoneUi({
   const ranges = sharedRangeSettings();
   const fullscreen = phoneFullscreen();
   const send = (line) => channel.uiInput([line]);
+  const action = (line) => channel.action([line]);
+  const quality = phoneQuality({ act: action, storage: browserStorage() });
   const act = createMenuActions({
     send,
-    act: (line) => channel.action([line]),
+    act: action,
     minimap,
     frameInfo,
     ranges,
+    quality,
     fullscreen,
   });
   const menu = mountMenu(root, {
-    settings: () => settingRows(ranges),
+    settings: () => settingRows(ranges, quality),
     sliders: () => iconSizeSlider(viewer, browserStorage()),
     rows: () =>
       menuRows({
