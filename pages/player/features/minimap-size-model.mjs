@@ -24,6 +24,9 @@ export function barMinimapSize({ view, map, maxHeight = DEFAULT_MAX_HEIGHT, topb
   };
 }
 
+// Where BAR's top bar begins, a fraction of the window's width, for a page that has none yet.
+export const TOP_BAR_LEFT = 0.301;
+
 export function leftOfPanel(pictures, panel) {
   const lefts = pictures.filter((p) => p.panel === panel).map((p) => p.rect[0]);
   return lefts.length === 0 ? null : Math.min(...lefts);
