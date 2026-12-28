@@ -24,6 +24,7 @@ import { factsOfRoom, factsOfSetup } from "../history/game-log.mjs";
 import { gameStore } from "../history/game-store.mjs";
 import { requestAddresses } from "../replay/entry.mjs";
 import { keepStorage } from "../replay/keep-storage.mjs";
+import { remembered } from "../replay/remembered.mjs";
 import { sourceFromParams } from "../replay/source-param.mjs";
 import { onLobby, requireSameRelease } from "../spectate/handover.mjs";
 import { keptName } from "../spectate/player-name.mjs";
@@ -32,7 +33,7 @@ import { playerNameOf } from "../spectate/sync-warning.mjs";
 import { homeAddress } from "../ui/home-link.mjs";
 import { PageProblem, refusalProblem, showPageProblem } from "../ui/page-problem.mjs";
 import { navigationType } from "../ui/resume.mjs";
-import { askDownload } from "../viewer/download-ask.mjs";
+import { askDownload, asksFirst } from "../viewer/download-ask.mjs";
 import { deviceProblem, engineThere, keepsFiles } from "../viewer/engine-problems.mjs";
 import { barbListed, barbManifestOf, gameEngine } from "./barb-engine.mjs";
 import {
@@ -59,6 +60,7 @@ import { loadScenarios } from "./scenario-files.mjs";
 import { FIXED_SETUP, needsBarb, WASM32_MAX_UNITS } from "./setup.mjs";
 import { askSetup, runnableChoices } from "./setup-card.mjs";
 import { startSkirmish } from "./skirmish.mjs";
+import { createStartAhead, mayFetchAhead } from "./start-ahead.mjs";
 import { kindOf, trackKind } from "./usage-events.mjs";
 
 const params = new URLSearchParams(location.search);
@@ -148,11 +150,25 @@ async function withSiteNav(ask) {
   }
 }
 
-// The card is skipped with start=1 or a check.
-async function chosenSetup(options, { source, barb, thumbs }) {
+// null where nothing is to be fetched while the card is open.
+function startAhead(request) {
+  const { connection } = navigator;
+  const may =
+    request.source.kind === "http" && mayFetchAhead({ connection, asksFirst: asksFirst() });
+  return may ? createStartAhead(request) : null;
+}
+
+// The card is skipped with start=1 or a check. `ahead` hears of each choice on it (start-ahead.mjs).
+async function chosenSetup(options, { source, barb, thumbs, ahead }) {
   const choices = choicesFrom(params);
   const address = addressChoicesFrom(params);
   const loading = loadScenarios(source, FIXED_SETUP.game, SCENARIOS);
+  // The same choices give the same setup: what was fetched ahead has the sides that were drawn.
+  const setupFor = remembered(
+    async (picked) =>
+      setupOf(runnableChoices(picked, barb), Math.random, { scenarios: await loading, address }),
+    { keyOf: JSON.stringify },
+  );
   status.textContent = "";
   const asked =
     startsAtOnce(params) || runsCheck(options)
@@ -163,14 +179,14 @@ async function chosenSetup(options, { source, barb, thumbs }) {
             barb,
             thumbs,
             openRoom: roomOpener(site),
+            onChoice: (picked, pictured) => ahead?.choose(setupFor(picked), pictured),
           }),
         );
-  const scenarios = await loading;
   const runnable = runnableChoices(asked, barb);
   if (runnable !== asked)
     console.warn(`[skirmish] this site has no engine with BARb: ${runnable.ai}, not ${asked.ai}`);
   rememberChoices(runnable);
-  const setup = setupOf(runnable, Math.random, { scenarios, address });
+  const setup = await setupFor(asked);
   const playerName = keptName(browserStorage()) ?? setup.playerName;
   return { setup: { ...setup, playerName }, choices: runnable };
 }
@@ -237,7 +253,9 @@ async function playGame(options) {
   const hosted = roomHostFrom(params);
   trackKind(kindOf({ net, hosted })).catch(() => {}); // no digest outside a secure context
   const barb = barbManifest ? listed || (await engineThere(barbManifest)) : false;
-  const chosen = hosted || net ? null : await chosenSetup(options, { source, barb, thumbs });
+  const cardEngine = gameEngine({ barb, barbManifest, manifest, withBarb: false });
+  const ahead = startAhead({ manifest: cardEngine, arch, source, origins });
+  const chosen = hosted || net ? null : await chosenSetup(options, { source, barb, thumbs, ahead });
   if (!runsCheck(options)) keepStorage(); // nobody waits for the browser's answer
   const played = hosted ? hosted.setup : chosen?.setup;
   const setup = played && archSetup(played, arch);
@@ -260,6 +278,7 @@ async function playGame(options) {
     record,
     version,
     filesKept,
+    worker: ahead?.take(),
   };
   playing = true;
   try {

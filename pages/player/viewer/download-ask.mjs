@@ -60,12 +60,15 @@ async function lackOf(manifestUrl, content) {
   };
 }
 
+// Whether this device's owner is asked before a large download, and has not said yes yet.
+export const asksFirst = (env = globalThis) => engineDevice(env).coarse && !accepted();
+
 export async function askDownload(
   manifestUrl,
   what = "replay",
   { content, light = false, env = globalThis } = {},
 ) {
-  if (!engineDevice(env).coarse || accepted()) return;
+  if (!asksFirst(env)) return;
   const lack = await lackOf(manifestUrl, content).catch(() => FIRST_VISIT);
   if (bytesToDownload(lack) < SKIP_BELOW_BYTES) return;
   const home = homeAddress(await readSite(env.location.href), env.location.href);

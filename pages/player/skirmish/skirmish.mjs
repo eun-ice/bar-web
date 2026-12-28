@@ -80,6 +80,7 @@ import { startPlay } from "./play.mjs";
 import { hostEnded, playedOut } from "./room-end.mjs";
 import { battleOutlines, PLAYER_ALLY_TEAM, PLAYER_TEAM, startOutlines } from "./setup.mjs";
 import { bottomOfLabels, mountSpeedControl } from "./speed-control.mjs";
+import { makeSimWorker } from "./start-ahead.mjs";
 import { isDuel, teamNames } from "./team-names.mjs";
 import { gameSeconds, trackEnd, trackLoaded, trackProgress, trackStart } from "./usage-events.mjs";
 
@@ -564,10 +565,7 @@ function sampleProgress(run) {
 }
 
 export async function startSkirmish(manifestUrl, page, options, game) {
-  const worker = new Worker(new URL("../replay/sim-worker.mjs", import.meta.url), {
-    type: "module",
-    name: "sim",
-  });
+  const worker = game.worker ?? makeSimWorker();
   const run = {
     barStart: startOfBarConfig(undefined, undefined, await barDefaults()),
     log: [],

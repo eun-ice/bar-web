@@ -105,12 +105,13 @@ export function mountMinimap(container, load = loadPicture) {
     caption,
   );
   let loaded = null;
+  let pictured = Promise.resolve();
 
   const showPicture = (map) => {
     if (loaded === map) return;
     loaded = map;
     canvas.hidden = true;
-    load(map).then((picture) => {
+    pictured = load(map).then((picture) => {
       if (loaded !== map || !picture) return;
       paint(canvas, picture);
       canvas.hidden = false;
@@ -122,5 +123,6 @@ export function mountMinimap(container, load = loadPicture) {
     caption.textContent = mapLabel(map);
     boxes.replaceChildren(...rects.map(boxElement));
   };
-  return { update };
+  // Once the picture of the map shown is there, or cannot be had.
+  return { update, pictured: () => pictured };
 }

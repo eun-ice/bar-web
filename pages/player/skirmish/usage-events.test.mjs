@@ -124,6 +124,12 @@ test("a load's fields: its time, its parts and its megabytes, all the catalogue'
   assert.ok(checkedEvent("skirmish_loaded", fields));
 });
 
+test("a load fetched ahead tells how much of its megabytes came before the start", () => {
+  const fields = loadedFields(9000, {}, { received: 10_200_000, reused: 0, ahead: 9_800_000 });
+  assert.deepEqual(fields, { ms: 9000, mb: 10, stored_mb: 0, ahead_mb: 10 });
+  assert.ok(checkedEvent("skirmish_loaded", fields));
+});
+
 test("a load without its parts or bytes still has its time", () => {
   assert.deepEqual(loadedFields(21000, {}), { ms: 21000 });
   assert.ok(checkedEvent("skirmish_loaded", { ms: 21000 }));

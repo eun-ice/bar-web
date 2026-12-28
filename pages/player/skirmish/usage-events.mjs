@@ -75,13 +75,15 @@ export function trackStart(game, manifestUrl) {
 
 const MB = 1_000_000;
 
-// The load's time, its parts (load-timeline.mjs) and its bytes in whole megabytes.
-export function loadedFields(ms, spans, { received, reused } = {}) {
+// The load's time, its parts (load-timeline.mjs) and its bytes in whole megabytes: `ahead` those of
+// `received` that came before the start was asked for (start-ahead.mjs).
+export function loadedFields(ms, spans, { received, reused, ahead } = {}) {
   return {
     ms,
     ...spans,
     ...(received !== undefined && { mb: Math.round(received / MB) }),
     ...(reused !== undefined && { stored_mb: Math.round(reused / MB) }),
+    ...(ahead !== undefined && { ahead_mb: Math.round(ahead / MB) }),
   };
 }
 

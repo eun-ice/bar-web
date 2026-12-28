@@ -56,11 +56,12 @@ function tabs(modes, current, onPick) {
 }
 
 // `scenarios` may be a promise: the card draws at once and the tab fills in later. Resolves with
-// the choices on Start.
+// the choices on Start. `onChoice(choices, pictured)` hears of each that could be started, `pictured`
+// once the card has its map's picture.
 export function askSetup(
   root,
   initial,
-  { scenarios = {}, barb = false, thumbs = "", openRoom = null } = {},
+  { scenarios = {}, barb = false, thumbs = "", openRoom = null, onChoice = () => {} } = {},
 ) {
   const choices = runnableChoices(initial, barb);
   let loaded = null;
@@ -103,6 +104,7 @@ export function askSetup(
       scenarioPick,
       summary,
     ]);
+    const chosen = () => (mode === SKIRMISH ? choicesOfRoom(lobby.state()) : choices);
     function fit() {
       const advice = mode === SKIRMISH ? startAdvice(lobby.room(), null) : null;
       const ready = mode === SCENARIOS_TAB ? !!scenario() : advice.enabled;
@@ -111,6 +113,7 @@ export function askSetup(
       hint.textContent = mode === SKIRMISH ? (ready ? lobby.note() : advice.reason) : "";
       hint.classList.toggle("problem", !ready);
       hint.classList.toggle("changed", ready && hint.textContent !== ""); // the map moved
+      if (ready) onChoice({ ...chosen() }, room.pictured());
     }
     const refresh = () => {
       if (missing(choices.faction)) {
@@ -157,7 +160,6 @@ export function askSetup(
     refresh();
     card.setAttribute("role", "dialog");
     card.setAttribute("aria-label", "Game setup");
-    const chosen = () => (mode === SKIRMISH ? choicesOfRoom(lobby.state()) : choices);
     start.addEventListener("click", () => {
       card.remove();
       resolve(chosen());
