@@ -5,9 +5,9 @@ import { describeGame, sameGame } from "./description.mjs";
 import { findSnapshot, indexUrl, readIndex } from "./index-file.mjs";
 import { fetchSnapshot } from "./resume.mjs";
 
-// {url, description, arch} of the snapshot to start from, or null.
+// {url, description, bytes} of the snapshot to start from, or null.
 export async function snapshotFor(description, { contentBase, threads }, fetchFn = fetch) {
-  const { package: enginePackage, arch } = description.engine;
+  const { package: enginePackage } = description.engine;
   if (!enginePackage) return null;
   const index = indexUrl(contentBase, enginePackage);
   const found = await findSnapshot(await readIndex(index, fetchFn), description, threads);
@@ -15,7 +15,6 @@ export async function snapshotFor(description, { contentBase, threads }, fetchFn
   return {
     url: new URL(found.file, new URL(index, globalThis.location?.href)).href,
     description,
-    arch,
     bytes: found.bytes,
   };
 }
@@ -26,18 +25,19 @@ export const describeRun = ({ enginePackage, arch, ...inputs }) =>
   describeGame({ engine: { package: enginePackage ?? null, arch }, ...inputs });
 
 // The image names what it was made from too, so a wrong index starts no wrong game.
-// onProgress(receivedBytes) counts the download's bytes as far as the image has been read.
+// options: `phone`, fetchSnapshot's, and onProgress(receivedBytes), which counts the download's bytes as far as the image has been read.
 export async function bringSnapshot(
-  { url, description, arch, bytes = 0 },
+  { url, description, bytes = 0 },
   onFailure,
-  { fetchFn = fetch, onProgress = () => {} } = {},
+  { phone = false, onProgress = () => {}, ...options } = {},
 ) {
+  const accept = (head) => {
+    if (!sameGame(head.description, description)) throw new Error("it was made from another game");
+  };
+  const onRead = (share) => onProgress(Math.round(share * bytes));
   try {
-    const onRead = (share) => onProgress(Math.round(share * bytes));
-    const snapshot = await fetchSnapshot(url, arch, { fetchFn, onRead });
-    if (!sameGame(snapshot.state.description, description))
-      throw new Error("it was made from another game");
-    return snapshot;
+    const device = { arch: description.engine.arch, phone };
+    return await fetchSnapshot(url, device, { ...options, accept, onRead });
   } catch (error) {
     onFailure(error);
     return null;

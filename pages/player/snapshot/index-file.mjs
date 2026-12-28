@@ -16,10 +16,12 @@ export function snapshotsOf(index) {
   return index.snapshots;
 }
 
-// No answer, a broken one and a missing index all mean that there are no snapshots.
+const INDEX_MS = 5000; // the load would wait longer than the snapshot is worth
+
+// No answer, a broken or late one and a missing index all mean that there are no snapshots.
 export async function readIndex(url, fetchFn = fetch) {
   try {
-    const response = await fetchFn(url);
+    const response = await fetchFn(url, { signal: AbortSignal.timeout(INDEX_MS) });
     return response.ok ? snapshotsOf(await response.json()) : [];
   } catch {
     return [];

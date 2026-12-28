@@ -757,7 +757,11 @@ async function gameInputs(manifest, request, description, settings) {
   if (found) {
     mark("snapshot-found");
     const refused = (error) => note(`no start from the snapshot: ${errorText(error)}`);
-    const bringing = bringSnapshot(found, refused, { onProgress: snapshotProgress(found.bytes) });
+    const bringing = bringSnapshot(found, refused, {
+      phone: request.phone,
+      line,
+      onProgress: snapshotProgress(found.bytes),
+    });
     const inputs = await resumedInputs(manifest, request);
     const snapshot = await bringing;
     mark("snapshot-read");

@@ -9,8 +9,15 @@ const PAGE_BYTES = 65536;
 // The engine's INITIAL_MEMORY (RecoilWasm.cmake): the wasm takes no memory that starts smaller.
 const INITIAL_BYTES = 128 * 1024 * 1024;
 const PHONE_MAXIMUM_BYTES = 4 * 1024 * 1024 * 1024;
+const MAXIMUM_BYTES = 16 * 1024 * 1024 * 1024;
 
 const pages = (bytes) => BigInt(bytes / PAGE_BYTES);
+
+// The most memory that an engine declares, in bytes.
+export function maximumBytes({ arch, phone }) {
+  if (arch !== WASM64 || phone) return PHONE_MAXIMUM_BYTES; // as much as 32 bits can address
+  return MAXIMUM_BYTES;
+}
 
 // Emscripten's setting for it; none where the engine makes its own memory.
 export function engineMemory({ arch, phone }, Memory = globalThis.WebAssembly.Memory) {

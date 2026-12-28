@@ -1,41 +1,66 @@
 // Starts an engine from a snapshot (take.mjs) in place of a load.
 
 import { WASM64 } from "../../ui/engine-support.mjs";
+import { maximumBytes } from "../replay/engine-memory.mjs";
+import { createLine } from "../replay/line.mjs";
 import { openStreams, putFiles } from "./files.mjs";
 import { readImage } from "./image.mjs";
 import { until } from "./until.mjs";
 
 const UI_TIMEOUT_MS = 60_000;
 const PAGE_BYTES = 65536;
-const MAXIMUM_BYTES = { wasm32: 4 * 2 ** 30, wasm64: 16 * 2 ** 30 };
 
-// As the engine declares its memory, with the snapshot's size.
-export function snapshotMemory(memoryBytes, arch, Memory = globalThis.WebAssembly.Memory) {
-  const wide = arch === WASM64;
+// As the engine declares its memory, with the snapshot's size. device: {arch, phone}.
+export function snapshotMemory(memoryBytes, device, Memory = globalThis.WebAssembly.Memory) {
+  const wide = device.arch === WASM64;
   const pages = (bytes) => (wide ? BigInt(bytes / PAGE_BYTES) : bytes / PAGE_BYTES);
   return new Memory({
     initial: pages(memoryBytes),
-    maximum: pages(MAXIMUM_BYTES[arch]),
+    maximum: pages(maximumBytes(device)),
     shared: true,
     ...(wide ? { address: "i64" } : {}),
   });
 }
 
-// {memory, state} from an image's stream.
-export async function readSnapshot(stream, arch, onRead) {
+// {memory, state} from an image's stream. `accept(head)` throws for an image that is not wanted,
+// before the rest of it is read.
+export async function readSnapshot(stream, device, { onRead, accept = () => {} } = {}) {
   let memory;
-  const makeMemory = ({ memoryBytes }) => {
-    memory = snapshotMemory(memoryBytes, arch);
+  const makeMemory = (head) => {
+    accept(head);
+    memory = snapshotMemory(head.memoryBytes, device);
     return new Uint8Array(memory.buffer);
   };
   const state = await readImage(stream, makeMemory, onRead);
   return { memory, state };
 }
 
-export async function fetchSnapshot(url, arch, { fetchFn = fetch, onRead } = {}) {
-  const response = await fetchFn(url);
-  if (!response.ok) throw new Error(`the snapshot ${url}: ${response.status}`);
-  return readSnapshot(response.body, arch, onRead);
+// `body`, which fails once the line has been silent for too long (replay/line.mjs).
+function onLine(body, line) {
+  const reader = body.getReader();
+  return new ReadableStream({
+    async pull(controller) {
+      const { done, value } = await line.within(reader.read());
+      line.heard();
+      if (done) controller.close();
+      else controller.enqueue(value);
+    },
+  });
+}
+
+// The download ends as soon as the snapshot turns out not to be usable.
+export async function fetchSnapshot(url, device, options = {}) {
+  const { fetchFn = fetch, line = createLine(), ...reading } = options;
+  const control = new AbortController();
+  const leave = line.enter();
+  try {
+    const response = await line.within(fetchFn(url, { signal: control.signal }));
+    if (!response.ok) throw new Error(`the snapshot ${url}: ${response.status}`);
+    return await readSnapshot(onLine(response.body, line), device, reading);
+  } finally {
+    control.abort(); // nothing is left of a download that was read to its end
+    leave();
+  }
 }
 
 // The Emscripten settings of such a start.
