@@ -2,7 +2,8 @@
 // content/snapshots/<engine package>/, which goes to the data host as it is. Each is tried: a
 // second page must find it, go on from it and play.
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import type { Page } from "playwright-core";
 import {
@@ -24,6 +25,7 @@ const USAGE = `usage: browser-test.sh --make-snapshots [options] <site> <engine 
   --profile <dir> browser profile, which keeps the game's files (default <site>/../snapshot-profile)`;
 
 const PAGE = "tests/browser/pages/snapshot/index.html";
+const PAGE_FOLDER = fileURLToPath(new URL("../pages/snapshot", import.meta.url));
 const RUN_MS = 300_000;
 const SETUPS = new URL("../pages/snapshot/setups.json", import.meta.url);
 
@@ -59,8 +61,11 @@ function options() {
 
 type Options = ReturnType<typeof options>;
 
-// The package on the site, as a site's build has it.
+// The page of this tool, and the package as a site's build has it.
 async function layOut({ site, enginePackage, packageFolder, port }: Options): Promise<void> {
+  const page = join(site, dirname(PAGE));
+  mkdirSync(dirname(page), { recursive: true });
+  if (!existsSync(page)) symlinkSync(PAGE_FOLDER, page);
   const stored = join(site, "data/engine", enginePackage);
   mkdirSync(join(site, "data/engine"), { recursive: true });
   if (!existsSync(stored)) symlinkSync(packageFolder, stored);
@@ -77,8 +82,10 @@ async function resultOf(page: Page): Promise<PageResult> {
   return result;
 }
 
-function open(page: Page, { port, manifest }: Options, mode: string, setup: string) {
-  return page.goto(`http://127.0.0.1:${port}/${PAGE}?mode=${mode}&manifest=${manifest}&${setup}`);
+async function open(page: Page, { port, manifest }: Options, mode: string, setup: string) {
+  const address = `http://127.0.0.1:${port}/${PAGE}?mode=${mode}&manifest=${manifest}&${setup}`;
+  const answer = await page.goto(address);
+  if (!answer?.ok()) throw new Error(`${address}: ${answer?.status()}`);
 }
 
 async function take(page: Page, options: Options, setup: string, imagePath: string) {
