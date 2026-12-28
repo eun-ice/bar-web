@@ -156,10 +156,10 @@ export class Viewer {
     this.fitMap();
   }
 
-  /** For a paused picture beside work that needs the processor: draws it every `everyMs` unless the
-   * player stirs it (draw-rest.ts). */
-  calm(everyMs: number): void {
-    this.rest.calm(performance.now(), everyMs);
+  /** For a paused picture that changes with the camera alone, beside work that needs the processor:
+   * it is drawn when the camera moves and hardly else (draw-rest.ts). */
+  calm(): void {
+    this.rest.calm(performance.now());
   }
 
   /** What the backend's device supports (BC textures, texture size, timestamps, samples). */
@@ -1053,7 +1053,7 @@ export class Viewer {
     const published = publishCount !== this.publishSeen;
     this.publishSeen = publishCount;
     const moved = this.cameraWatch.moved(this.camera);
-    const unfinished = this.backend.unfinished && this.rest.hurries(performance.now());
+    const unfinished = this.rest.dueForLeftOut(this.backend.unfinished);
     return moved || published || unfinished || this.capture !== null || this.loading.busy;
   }
 

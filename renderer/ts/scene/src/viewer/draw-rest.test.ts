@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { OrbitCamera } from "../camera/orbit-camera.ts";
-import { AWAKE_MS, CameraWatch, DrawRest, LEFT_OUT_MS, REST_MS } from "./draw-rest.ts";
+import { AWAKE_MS, CALM_FIRST_MS, CALM_MS, CameraWatch, DrawRest, REST_MS } from "./draw-rest.ts";
 
 const PAUSED = true;
 const FRAME_MS = 10;
@@ -67,11 +67,30 @@ test("the camera's every move is seen once", () => {
   }
 });
 
-test("a calm picture rests longer, and soon no longer hurries for what is left out", () => {
+test("a picture that is not calm hurries while something is left out", () => {
   const rest = new DrawRest();
-  assert.equal(rest.hurries(1e9), true);
-  rest.calm(0, 1000);
-  assert.equal(drawn(rest, 0, 3000), 3);
-  assert.equal(rest.hurries(LEFT_OUT_MS - 1), true);
-  assert.equal(rest.hurries(LEFT_OUT_MS), false);
+  assert.equal(rest.dueForLeftOut(true), true);
+  assert.equal(rest.dueForLeftOut(false), false);
+});
+
+test("a calm picture is drawn now and then, and once when nothing is left out any more", () => {
+  const rest = new DrawRest();
+  rest.calm(0);
+  assert.equal(rest.dueForLeftOut(true), false);
+  assert.equal(drawn(rest, 0, 1000), 1000 / CALM_FIRST_MS);
+  assert.equal(rest.dueForLeftOut(false), true);
+  assert.equal(rest.dueForLeftOut(false), false);
+  assert.equal(drawn(rest, 1000, CALM_MS), 1);
+});
+
+test("input does not stir a calm picture", () => {
+  const rest = new DrawRest();
+  const [target, listening] = [new EventTarget(), new AbortController()];
+  rest.listen(target, listening.signal);
+  const now = performance.now();
+  rest.calm(now);
+  assert.equal(rest.due(now, PAUSED), true);
+  target.dispatchEvent(new Event("pointermove"));
+  assert.equal(rest.due(now + FRAME_MS, PAUSED), false);
+  listening.abort();
 });

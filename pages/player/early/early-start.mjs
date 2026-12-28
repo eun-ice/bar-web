@@ -29,7 +29,6 @@ import { mountLoadLine } from "./load-line.mjs";
 
 const FEATURES = [metalSpots, minimapSize, startBoxes, startPlacing];
 const WHERE = { mode: "skirmish", device: "desktop", offers: ["luaData", "uiPanels"] };
-const REST_MS = 1000; // nothing moves by itself, and the engine needs the processor
 const FADE_MS = 250; // early.css
 
 const touchScreen = () => matchMedia("(pointer: coarse)").matches;
@@ -44,7 +43,7 @@ async function earlyViewer(canvas, early, rendering, quality, onLost) {
   showMapColours(viewer, early.levels, true);
   viewer.setSky(early.sky);
   viewer.showFeatures = false; // their models are in the map's archive
-  viewer.calm(REST_MS);
+  viewer.calm(); // nothing moves by itself, and the engine needs the processor
   viewer.cameraKeys = PLAY_CAMERA_KEYS;
   viewer.edgeScroll = true;
   viewer.leftButtonPans = false;
