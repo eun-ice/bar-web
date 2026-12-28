@@ -317,12 +317,14 @@ class Answer {
   readonly options: ServeOptions;
   private readonly res: ServerResponse;
   private readonly path: string;
+  private readonly headersOnly: boolean;
   private readonly start = Date.now();
 
   constructor(req: IncomingMessage, res: ServerResponse, options: ServeOptions) {
     this.res = res;
     this.options = options;
     this.path = req.url ?? "/";
+    this.headersOnly = req.method === "HEAD";
   }
 
   // The request's path, without its query.
@@ -341,13 +343,21 @@ class Answer {
     const length: Record<string, string> = bytes ? { "content-length": String(bytes.length) } : {};
     const all: Record<string, string> = { ...length, ...headers };
     this.res.writeHead(status, all);
-    this.res.once("finish", () => this.logged(status, Number(all["content-length"] ?? 0)));
+    const sent = this.headersOnly ? 0 : Number(all["content-length"] ?? 0);
+    this.res.once("finish", () => this.logged(status, sent));
+    if (this.headersOnly) return this.endWithout(body);
     const stream = bytes ? Readable.from([bytes]) : (body as Readable);
     (throttle ? stream.pipe(throttle.transform()) : stream).pipe(this.res);
   }
 
   abort(): void {
     this.res.destroy();
+  }
+
+  // An answer to HEAD: its body takes nothing of the link.
+  private endWithout(body: Readable | Buffer | string): void {
+    if (body instanceof Readable) body.destroy();
+    this.res.end();
   }
 
   private logged(status: number, bytes: number): void {

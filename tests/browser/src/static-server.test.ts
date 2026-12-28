@@ -155,6 +155,23 @@ test("storage: every answer is logged with the bytes sent", async () => {
   );
 });
 
+test("storage: a question for a file's size takes nothing of the link", async () => {
+  const served: Served[] = [];
+  await withServer(
+    { "a.bin": "x".repeat(5000) },
+    async (base) => {
+      const answer = await fetch(`${base}/a.bin`, { method: "HEAD" });
+      assert.equal(answer.headers.get("content-length"), "5000");
+      await answer.text();
+    },
+    { storage: true, throttle: new Throttle(1000, 0), log: (s) => served.push(s) },
+  );
+  assert.deepEqual(
+    [served[0]?.bytes, (served[0]?.end ?? 0) - (served[0]?.start ?? 0) < 1000],
+    [0, true],
+  );
+});
+
 test("storage: a throttled answer takes its latency and its bytes' time", async () => {
   const body = "x".repeat(20_000);
   await withStorage({ "f.bin": body }, { throttle: new Throttle(200_000, 50) }, async (base) => {
