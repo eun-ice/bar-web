@@ -50,7 +50,7 @@ const serving = (blob) => async () => ({ ok: true, body: blob.stream() });
 async function brought(imageDescription, fetchFn = serving(imageOf(imageDescription))) {
   const failures = [];
   const wanted = { url: "x", description: await described(), arch: "wasm32" };
-  const snapshot = await bringSnapshot(wanted, (e) => failures.push(e.message), fetchFn);
+  const snapshot = await bringSnapshot(wanted, (e) => failures.push(e.message), { fetchFn });
   return { snapshot, failures };
 }
 
