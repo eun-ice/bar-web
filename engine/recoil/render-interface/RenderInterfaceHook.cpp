@@ -8,6 +8,9 @@
 // - BarRenderInterfaceDrawsWorld(), asked by the engine's seams in CGame::Draw and
 //   CWorldDrawer::Update whether it draws the world itself (a weak reference there:
 //   without this file it always does);
+// - BarRenderInterfaceHeights() and BarRenderInterfaceCopyHeights(), called by the wasm
+//   platform's snapshots (SnapshotContents.cpp, weak references too): the block's copy of the
+//   heightmap, which a snapshot leaves out, and its copying again;
 // - bar_render_interface(), exported from the wasm module: the address of the
 //   Locator through which a reader finds the block.
 #include "RenderInterfaceHook.h"
@@ -70,6 +73,20 @@ bool BarRenderInterfaceDrawsWorld()
 {
 	static const bool draws = configHandler->GetBool("RenderInterfaceDrawWorld");
 	return draws;
+}
+
+std::span<std::uint8_t> BarRenderInterfaceHeights()
+{
+	if (exporter == nullptr)
+		return {};
+	const std::span<float> heights = exporter->PublishedHeights();
+	return {reinterpret_cast<std::uint8_t*>(heights.data()), heights.size_bytes()};
+}
+
+void BarRenderInterfaceCopyHeights()
+{
+	if (exporter != nullptr)
+		exporter->CopyHeights();
 }
 
 extern "C" BAR_EXPORT const RenderInterface::Locator* bar_render_interface()
