@@ -457,17 +457,18 @@ function handOver({ early, viewer, play }, source) {
 
 // The map before the engine has loaded, where the page can: a game of one's own that waits for
 // the player's start.
-function earlyMapOf(run, { hostRoom, net, setup, source }, options) {
+function earlyMapOf(run, { hostRoom, net, setup, readEarly }, options) {
   if (!options.early || options.autoReady || runsCheck(options)) return null;
   if (net || hostRoom || !isEarlySetup(setup)) return null;
   const { rendering, loadScreen, phases } = run;
   const lastMs = loadMemory(browserStorage(), location.pathname).last();
   const quality = startQuality(run.barStart.config, presetNow());
   const told = {
+    read: readEarly,
     onShown: () => trackEarlyMap(),
     onHandedOver: (choice) => trackHandedOver(choice),
   };
-  return beginEarly({ source, setup, rendering, quality, lastMs }, { loadScreen, phases, ...told });
+  return beginEarly({ setup, rendering, quality, lastMs }, { loadScreen, phases, ...told });
 }
 
 // Only for a local game on a computer. A phone's menu pauses, a server sets a network game's speed.

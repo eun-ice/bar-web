@@ -4,7 +4,6 @@
 
 import { markOnce } from "../viewer/load-timeline.mjs";
 import { nextFrame, until } from "../viewer/waits.mjs";
-import { readEarlyMap } from "./early-map.mjs";
 import { startEarly } from "./early-start.mjs";
 import { givePlace } from "./hand-over.mjs";
 
@@ -32,9 +31,9 @@ async function placeGiven(early, query) {
   }
 }
 
-// game: {source, setup, rendering, quality, lastMs}; loadScreen: ui/load-screen.mjs; phases: the
-// run's; onShown, onHandedOver({placed, ready, taken}): for the usage statistics. `read` and `start`
-// are replaced by tests.
+// game: {setup, rendering, quality, lastMs}; read(setup): its early map (early-ahead.mjs);
+// loadScreen: ui/load-screen.mjs; phases: the run's; onShown, onHandedOver({placed, ready, taken}):
+// for the usage statistics. `start` is replaced by tests.
 export function beginEarly(
   game,
   {
@@ -42,7 +41,7 @@ export function beginEarly(
     phases,
     onShown = () => {},
     onHandedOver = () => {},
-    read = readEarlyMap,
+    read,
     start = startEarly,
     parent = document.body,
   },
@@ -56,7 +55,7 @@ export function beginEarly(
     loadScreen.hide(false);
   };
   const begun = (async () => {
-    const early = await read(game.source, game.setup);
+    const early = await read(game.setup);
     if (!early || over) return;
     const layer = await start(parent, { ...game, early, onLost: stop });
     if (over) return layer.stop();

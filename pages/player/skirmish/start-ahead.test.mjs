@@ -52,6 +52,17 @@ test("of quick changes only the last is fetched, and later ones by the same work
   );
 });
 
+test("what is to come first is there before the worker begins", async () => {
+  const early = Promise.withResolvers();
+  const { made, ahead } = aheadWith({ first: () => early.promise });
+  const chosen = ahead.choose(SETUP);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(made.length, 0);
+  early.resolve();
+  await chosen;
+  assert.equal(made.length, 1);
+});
+
 test("another map than the first is not fetched ahead", async () => {
   const { made, ahead } = aheadWith();
   await ahead.choose(setupOf("other", { fileName: "hooked_1.1.1" }));

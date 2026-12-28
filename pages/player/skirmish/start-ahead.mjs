@@ -4,6 +4,7 @@
 // after the last change. Only for the first map (data/pinned-map.mjs), of which a start needs some parts:
 // any other is needed whole, up to 138 MB, too much for somebody who may only be looking.
 //   const ahead = createStartAhead(request, options);   request: {manifest, arch, source, origins}
+//                                   options.first(setup): what is fetched before all else, a promise
 //   ahead.choose(setup, pictured)   the card's choice now, a promise, and when it is drawn
 //   ahead.take()                    the worker, for the start, or null where nothing was begun
 
@@ -47,6 +48,7 @@ export function createStartAhead(
     makeWorker = makeSimWorker,
     pageReady = Promise.all([pageLoaded(), pageSeen()]),
     settle = () => wait(SETTLE_MS),
+    first = async () => {},
   } = {},
 ) {
   let worker = null;
@@ -63,7 +65,9 @@ export function createStartAhead(
     const choice = {};
     latest = choice;
     const [chosen] = await Promise.all([setup, pictured, pageReady, settle()]);
-    if (latest === choice && pinnedMap(chosen.map)) begin(chosen);
+    if (latest !== choice || !pinnedMap(chosen.map)) return;
+    await first(chosen);
+    if (latest === choice) begin(chosen);
   };
   return {
     choose: (setup, pictured) => choose(setup, pictured).catch(() => {}),

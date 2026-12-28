@@ -20,6 +20,8 @@ import { mountSiteFoot } from "../../ui/site-foot.mjs";
 import { mountSiteNav } from "../../ui/site-nav.mjs";
 import { mountThreadSetting } from "../../ui/thread-setting.mjs";
 import { startUsage } from "../../usage/index.mjs";
+import { createEarlyAhead } from "../early/early-ahead.mjs";
+import { readEarlyMap } from "../early/early-map.mjs";
 import { factsOfRoom, factsOfSetup } from "../history/game-log.mjs";
 import { gameStore } from "../history/game-store.mjs";
 import { requestAddresses } from "../replay/entry.mjs";
@@ -150,12 +152,12 @@ async function withSiteNav(ask) {
   }
 }
 
-// null where nothing is to be fetched while the card is open.
-function startAhead(request) {
+// null where nothing is to be fetched while the card is open. first: start-ahead.mjs
+function startAhead(request, first) {
   const { connection } = navigator;
   const may =
     request.source.kind === "http" && mayFetchAhead({ connection, asksFirst: asksFirst() });
-  return may ? createStartAhead(request) : null;
+  return may ? createStartAhead(request, { first }) : null;
 }
 
 // The card is skipped with start=1 or a check. `ahead` hears of each choice on it (start-ahead.mjs).
@@ -254,7 +256,9 @@ async function playGame(options) {
   trackKind(kindOf({ net, hosted })).catch(() => {}); // no digest outside a secure context
   const barb = barbManifest ? listed || (await engineThere(barbManifest)) : false;
   const cardEngine = gameEngine({ barb, barbManifest, manifest, withBarb: false });
-  const ahead = startAhead({ manifest: cardEngine, arch, source, origins });
+  const earlyAhead = createEarlyAhead((setup) => readEarlyMap(source, setup));
+  const bringEarly = async (setup) => options.early && earlyAhead.bring(setup);
+  const ahead = startAhead({ manifest: cardEngine, arch, source, origins }, bringEarly);
   const chosen = hosted || net ? null : await chosenSetup(options, { source, barb, thumbs, ahead });
   if (!runsCheck(options)) keepStorage(); // nobody waits for the browser's answer
   const played = hosted ? hosted.setup : chosen?.setup;
@@ -279,6 +283,7 @@ async function playGame(options) {
     version,
     filesKept,
     worker: ahead?.take(),
+    readEarly: earlyAhead.take,
   };
   playing = true;
   try {
