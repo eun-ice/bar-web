@@ -24,6 +24,7 @@ import { wireTouchCamera } from "../ui/touch-camera.mjs";
 import { createViewer } from "../viewer/create-viewer.mjs";
 import { mountMinimap } from "../viewer/minimap-panel.mjs";
 import { showMapColours } from "../viewer/page-shell.mjs";
+import { profileAndScale } from "../watch/device.mjs";
 import { createEarlyAnswers } from "./early-answers.mjs";
 import { mountLoadLine } from "./load-line.mjs";
 
@@ -38,8 +39,15 @@ async function earlyViewer(canvas, early, rendering, quality, onLost) {
   const started = rendering.then((start) => ({ ...start, webgl2: undefined }));
   const reader = new InterfaceReader(early.block, 0);
   const { samples } = preset(quality);
-  const { viewer } = await createViewer(canvas, reader, { samples, started, onLost, usage: false });
+  const { viewer, gpu } = await createViewer(canvas, reader, {
+    samples,
+    started,
+    onLost,
+    usage: false,
+  });
   viewer.setQuality(preset(quality));
+  // as sharp as the game's picture will be, and no larger in memory
+  const device = profileAndScale(viewer, gpu, new URLSearchParams(location.search));
   showMapColours(viewer, early.levels, true);
   viewer.setSky(early.sky);
   viewer.showFeatures = false; // their models are in the map's archive
@@ -48,7 +56,7 @@ async function earlyViewer(canvas, early, rendering, quality, onLost) {
   viewer.edgeScroll = true;
   viewer.leftButtonPans = false;
   viewer.rightButtonRotates = false;
-  return viewer;
+  return { viewer, device };
 }
 
 function mountTouch(canvas, viewer, host) {
@@ -84,10 +92,12 @@ export async function startEarly(parent, { setup, early, rendering, quality, las
   const canvas = element("canvas", { className: "battle-canvas" });
   const root = element("div", { className: "early-start" }, [canvas]);
   parent.append(root);
-  const viewer = await earlyViewer(canvas, early, rendering, quality, onLost).catch((e) => {
-    root.remove();
-    throw e;
-  });
+  const { viewer, device } = await earlyViewer(canvas, early, rendering, quality, onLost).catch(
+    (e) => {
+      root.remove();
+      throw e;
+    },
+  );
   const answers = createEarlyAnswers(setup, viewer.mapSize(), early.colours);
   const { query } = answers;
   const line = mountLoadLine({ lastMs });
@@ -114,6 +124,7 @@ export async function startEarly(parent, { setup, early, rendering, quality, las
     unblockMenu();
     host.stop();
     minimap.stop();
+    device.profile.stop();
     viewer.dispose();
     root.remove();
   }
