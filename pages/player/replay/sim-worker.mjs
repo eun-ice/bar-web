@@ -693,11 +693,11 @@ async function tellCompiled(manifest) {
   if (await compiledProgram(manifest)) tellProgram(await programBytes, true);
 }
 
-// What a start of the setup card's choice needs until its map shows. A browser that cannot run the
-// engine fetches nothing.
+// What a start of the setup card's choice needs until its map shows. Nothing more than the manifest on
+// a site without an engine, whose policy lets nothing be compiled, or in a browser that cannot run it.
 async function inputsAhead(request, signal) {
-  await requireSplatFix(archOf(request));
   const manifest = await manifestOf(request);
+  await requireSplatFix(archOf(request));
   engineAhead(manifest);
   tellCompiled(manifest);
   return setupInputs(manifest, request, { ahead: signal });
