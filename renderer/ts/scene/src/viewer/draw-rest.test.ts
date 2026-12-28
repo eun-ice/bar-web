@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { OrbitCamera } from "../camera/orbit-camera.ts";
-import { AWAKE_MS, CameraWatch, DrawRest, REST_MS } from "./draw-rest.ts";
+import { AWAKE_MS, CameraWatch, DrawRest, LEFT_OUT_MS, REST_MS } from "./draw-rest.ts";
 
 const PAUSED = true;
 const FRAME_MS = 10;
@@ -65,4 +65,13 @@ test("the camera's every move is seen once", () => {
     move();
     assert.equal(watch.moved(camera), true, what);
   }
+});
+
+test("a calm picture rests longer, and soon no longer hurries for what is left out", () => {
+  const rest = new DrawRest();
+  assert.equal(rest.hurries(1e9), true);
+  rest.calm(0, 1000);
+  assert.equal(drawn(rest, 0, 3000), 3);
+  assert.equal(rest.hurries(LEFT_OUT_MS - 1), true);
+  assert.equal(rest.hurries(LEFT_OUT_MS), false);
 });

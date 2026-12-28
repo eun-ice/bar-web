@@ -156,6 +156,12 @@ export class Viewer {
     this.fitMap();
   }
 
+  /** For a paused picture beside work that needs the processor: draws it every `everyMs` unless the
+   * player stirs it (draw-rest.ts). */
+  calm(everyMs: number): void {
+    this.rest.calm(performance.now(), everyMs);
+  }
+
   /** What the backend's device supports (BC textures, texture size, timestamps, samples). */
   get caps() {
     return this.backend.caps;
@@ -1047,7 +1053,7 @@ export class Viewer {
     const published = publishCount !== this.publishSeen;
     this.publishSeen = publishCount;
     const moved = this.cameraWatch.moved(this.camera);
-    const { unfinished } = this.backend;
+    const unfinished = this.backend.unfinished && this.rest.hurries(performance.now());
     return moved || published || unfinished || this.capture !== null || this.loading.busy;
   }
 

@@ -4,6 +4,7 @@
 import type { OrbitCamera } from "../camera/orbit-camera.ts";
 
 export const AWAKE_MS = 500; // a fog blend or a hover's follow-up is over by then
+export const LEFT_OUT_MS = 3000; // by then all of a map is drawn, only models may be missing
 export const REST_MS = 100; // between two frames at rest
 
 // What the player does may change the picture (selection, hover, settings, the camera).
@@ -12,6 +13,20 @@ const STIRRING = ["pointerdown", "pointermove", "pointerup", "wheel", "keydown",
 export class DrawRest {
   private stirredAt = Number.NEGATIVE_INFINITY;
   private drawnAt = Number.NEGATIVE_INFINITY;
+  private everyMs = REST_MS; // between two frames at rest
+  private patientFrom = Number.POSITIVE_INFINITY;
+
+  /** For a picture that only the player changes, beside work that needs the processor: from `now`
+   * on, `everyMs` between two frames at rest, and what is left out is not waited for much longer. */
+  calm(now: number, everyMs: number): void {
+    this.everyMs = everyMs;
+    this.patientFrom = now + LEFT_OUT_MS;
+  }
+
+  /** Whether a frame that left something out is followed by the next at once. */
+  hurries(now: number): boolean {
+    return now < this.patientFrom;
+  }
 
   /** Stirs on every input on `target`, also what a page feature keeps from the others. */
   listen(target: EventTarget, signal: AbortSignal): void {
@@ -28,7 +43,7 @@ export class DrawRest {
   /** Whether a frame is due at `now`; it is then taken as drawn. */
   due(now: number, paused: boolean): boolean {
     const awake = !paused || now - this.stirredAt < AWAKE_MS;
-    if (!awake && now - this.drawnAt < REST_MS) return false;
+    if (!awake && now - this.drawnAt < this.everyMs) return false;
     this.drawnAt = now;
     return true;
   }
