@@ -9,6 +9,11 @@ import { AttemptError } from "./load-error.mjs";
 export const programAddress = (manifest, base) =>
   new URL(manifest.wasm ?? String(manifest.engine).replace(/\.js$/, ".wasm"), base).href;
 
+// How the program is asked for: with the hash of its bytes where the manifest names one (a built site's
+// does), so that the browser refuses any other file under its address.
+export const programRequest = ({ wasmIntegrity }) =>
+  wasmIntegrity ? { integrity: wasmIntegrity } : {};
+
 export async function programBytesOf(manifest, base, fetchFn = fetch) {
   try {
     const answer = await fetchFn(programAddress(manifest, base), { method: "HEAD" });
@@ -24,9 +29,9 @@ const isProgramsFault = (error) =>
   error instanceof WebAssembly.RuntimeError ||
   error instanceof RangeError; // no memory for it
 
-async function instantiate(url, imports, { fetchFn, wasm }) {
+async function instantiate(url, imports, { fetchFn, wasm, request }) {
   try {
-    const response = await fetchFn(url);
+    const response = await fetchFn(url, request);
     checkStatus(response);
     // a server without the type: the browser refuses to compile it while it comes
     return response.headers.get("content-type") === "application/wasm"
@@ -41,9 +46,12 @@ async function instantiate(url, imports, { fetchFn, wasm }) {
 
 // The program, fetched and compiled while something else is waited for: programLoader's `compiled`.
 // null when that did not work.
-export async function compileAhead(url, { fetchFn = fetch, wasm = WebAssembly } = {}) {
+export async function compileAhead(
+  url,
+  { fetchFn = fetch, wasm = WebAssembly, request = {} } = {},
+) {
   try {
-    return await wasm.compileStreaming(await fetchFn(url));
+    return await wasm.compileStreaming(await fetchFn(url, request));
   } catch {
     return null; // programLoader loads it itself, and tells what is wrong
   }
@@ -55,10 +63,10 @@ const instantiateCompiled = async (module, imports, wasm) => ({
 });
 
 // The Emscripten module's `instantiateWasm`, and `failed`, which rejects when there is no program
-// to be had. options: persist's (download.mjs), fetchFn, `compiled` (compileAhead), and onReady()
+// to be had. options: persist's (download.mjs), fetchFn, `request` (programRequest), `compiled` (compileAhead), and onReady()
 // once it is there.
 export function programLoader(url, options) {
-  const { fetchFn = fetch, wasm = WebAssembly, compiled = null, ...others } = options;
+  const { fetchFn = fetch, wasm = WebAssembly, request = {}, compiled = null, ...others } = options;
   const { onReady = () => {}, ...persisting } = others;
   let fail;
   const failed = new Promise((_, reject) => {
@@ -66,7 +74,8 @@ export function programLoader(url, options) {
   });
   failed.catch(() => {}); // whoever waits for the engine hears it
   const instantiateWasm = (imports, receive) => {
-    const load = () => persist(() => instantiate(url, imports, { fetchFn, wasm }), persisting);
+    const load = () =>
+      persist(() => instantiate(url, imports, { fetchFn, wasm, request }), persisting);
     Promise.resolve(compiled)
       .then((module) => (module ? instantiateCompiled(module, imports, wasm) : load()))
       .then(({ instance, module }) => {

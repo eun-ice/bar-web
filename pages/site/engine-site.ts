@@ -33,6 +33,15 @@ export const WASM32_SCRIPT = `${WASM32_DIR}/${ENGINE_SCRIPT}`;
 const at = (path: string, base: string) =>
   new URL(path.split("/").map(encodeURIComponent).join("/"), base).href;
 
+// What a browser checks a fetched file of the package against (fetch's `integrity`).
+const integrityOf = (stored: EngineManifest, path: string) =>
+  `sha256-${Buffer.from(stored.files[path] ?? "", "hex").toString("base64")}`;
+
+const programOf = (stored: EngineManifest, path: string, storedUrl: string) => ({
+  wasm: at(path, storedUrl),
+  wasmIntegrity: integrityOf(stored, path),
+});
+
 // The stored manifest with the script on the site and every other address at the data host.
 // The file list is left out because only uploads need it.
 export function siteEngineManifest(stored: EngineManifest, storedUrl: string) {
@@ -44,12 +53,12 @@ export function siteEngineManifest(stored: EngineManifest, storedUrl: string) {
     ]),
   );
   const wasm32 = stored.wasm32 && {
-    wasm32: { engine: WASM32_SCRIPT, wasm: at(stored.wasm32.wasm, storedUrl) },
+    wasm32: { engine: WASM32_SCRIPT, ...programOf(stored, stored.wasm32.wasm, storedUrl) },
   };
   return {
     ...rest,
     engine: ENGINE_SCRIPT,
-    wasm: at(stored.wasm, storedUrl),
+    ...programOf(stored, stored.wasm, storedUrl),
     ...wasm32,
     widget: at(stored.widget, storedUrl),
     mounts,

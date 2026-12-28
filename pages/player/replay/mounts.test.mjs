@@ -138,3 +138,9 @@ test("a manifest without a 32-bit build refuses wasm32", () => {
   assert.throws(() => archManifest(only64, "wasm32"), /no 32-bit/);
   assert.throws(() => archManifest(WITH_WASM32, "wasm16"), /not an engine build/);
 });
+
+test("each build has its own program's hash", () => {
+  const manifest = { wasmIntegrity: "sha256-64", wasm32: { wasmIntegrity: "sha256-32" } };
+  assert.equal(archManifest(manifest, "wasm64").wasmIntegrity, "sha256-64");
+  assert.equal(archManifest(manifest, "wasm32").wasmIntegrity, "sha256-32");
+});

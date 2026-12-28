@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createLine } from "./line.mjs";
-import { compileAhead, programBytesOf, programLoader } from "./program.mjs";
+import { compileAhead, programBytesOf, programLoader, programRequest } from "./program.mjs";
 
 test("the program's size is asked of the server by the script's name", async () => {
   let asked;
@@ -99,4 +99,28 @@ test("a program that did not come ahead is loaded as ever", async () => {
   assert.equal(await compiled, null);
   const [instance] = await loadCompiled(compiled, async () => compiledProgram());
   assert.ok(instance instanceof WebAssembly.Instance);
+});
+
+// What the program is fetched with, ahead and by the loader.
+async function requestsWith(request) {
+  const asked = [];
+  const fetchFn = async (_url, options) => {
+    asked.push(options);
+    return wasmAnswer();
+  };
+  const wasm = { compileStreaming: async () => null, instantiateStreaming: async () => PROGRAM };
+  await compileAhead(URL_, { fetchFn, wasm, request });
+  const { instantiateWasm } = programLoader(URL_, { line: createLine(), fetchFn, wasm, request });
+  await new Promise((resolve) => instantiateWasm({}, resolve));
+  return asked;
+}
+
+test("the program is fetched with the hash the manifest names", async () => {
+  const request = programRequest({ wasmIntegrity: "sha256-abc=" });
+  assert.deepEqual(request, { integrity: "sha256-abc=" });
+  assert.deepEqual(await requestsWith(request), [request, request]);
+});
+
+test("a manifest without the program's hash asks for it without one", () => {
+  assert.deepEqual(programRequest({ wasm: URL_ }), {});
 });

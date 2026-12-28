@@ -41,7 +41,8 @@ export function archManifest(manifest, arch) {
   if (arch === WASM64) return { ...rest, arch };
   if (arch !== WASM32) throw new Error(`not an engine build: ${arch}`);
   if (!wasm32) throw new Error("this engine has no 32-bit (wasm32) build");
-  return { ...rest, engine: wasm32.engine, wasm: wasm32.wasm, arch };
+  const { engine, wasm, wasmIntegrity } = wasm32;
+  return { ...rest, engine, wasm, wasmIntegrity, arch };
 }
 
 // Cache paths are prefixed with the mount ("engine/base/x").

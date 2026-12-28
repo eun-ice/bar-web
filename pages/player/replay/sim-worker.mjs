@@ -68,7 +68,13 @@ import {
 } from "./opfs-cache.mjs";
 import { packPlace } from "./pack-store.mjs";
 import { isFetched, isTexture } from "./prefetch.mjs";
-import { compileAhead, programAddress, programBytesOf, programLoader } from "./program.mjs";
+import {
+  compileAhead,
+  programAddress,
+  programBytesOf,
+  programLoader,
+  programRequest,
+} from "./program.mjs";
 import { progressReports } from "./progress.mjs";
 import { createReadTrace } from "./read-trace.mjs";
 import { RepeatSampler } from "./repeat-sampler.mjs";
@@ -622,6 +628,7 @@ function program(manifest, compiled, plannedBytes = 0) {
   if (plannedBytes > 0) tell(0, 0);
   return programLoader(programAddress(manifest, location.href), {
     line,
+    request: programRequest(manifest),
     compiled,
     onRetry: ({ attempt, error }) => note(`retry ${attempt} of the program: ${error.message}`),
     onReady: () => plannedBytes > 0 && tell(plannedBytes, 1),
@@ -633,7 +640,12 @@ function program(manifest, compiled, plannedBytes = 0) {
 function engineAhead(manifest) {
   const script = downloadBytes(manifest.engine, { line });
   script.catch(() => {}); // told where it is waited for
-  return { script, compiled: compileAhead(programAddress(manifest, location.href)) };
+  return {
+    script,
+    compiled: compileAhead(programAddress(manifest, location.href), {
+      request: programRequest(manifest),
+    }),
+  };
 }
 
 async function run(request) {

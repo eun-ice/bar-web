@@ -15,9 +15,13 @@ import {
 } from "./engine-site.ts";
 
 const SCRIPT = Buffer.from("export default function createSpringHeadless() {}");
+const PROGRAM = Buffer.from("program");
+const integrity = (bytes: Buffer) =>
+  `sha256-${Buffer.from(sha256(bytes), "hex").toString("base64")}`;
 const file = (path: string, bytes: Buffer) => ({ path, size: bytes.length, sha256: sha256(bytes) });
 const STORED = packageManifest("2026.09.03", 12, [
   file("spring-headless.js", SCRIPT),
+  file("spring-headless.wasm", PROGRAM),
   file("cont/fonts/a b.otf", Buffer.from("font")),
 ]);
 const BUILD = `https://data.example/engine/${STORED.id}/`;
@@ -48,6 +52,11 @@ test("the site's manifest names the script beside it and everything else at the 
   assert.equal(site.widget, `${BUILD}widget/sync_logger.lua.br`);
   assert.equal(site.mounts["/cont"]?.[0]?.url, `${BUILD}cont/fonts/a%20b.otf.br`);
   assert.equal("files" in site, false);
+});
+
+test("the site's manifest names the hash a browser checks the program against", () => {
+  const { wasmIntegrity } = siteEngineManifest(STORED, `${BUILD}manifest.json`);
+  assert.equal(wasmIntegrity, integrity(PROGRAM));
 });
 
 test("the engine's address must be https and a folder, by site.json's rule", async () => {
@@ -126,6 +135,7 @@ test("the 32-bit build's script is on the site beside the engine's, its wasm at 
   assert.deepEqual(site.wasm32, {
     engine: WASM32_SCRIPT,
     wasm: `${BUILD32}wasm32/spring-headless.wasm.br`,
+    wasmIntegrity: integrity(Buffer.from("wasm32")),
   });
   const out = tempDir();
   writeEngine(out, BUILD32, await fetchEngine(BUILD32, storage32()));
