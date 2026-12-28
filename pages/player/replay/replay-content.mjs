@@ -258,7 +258,7 @@ async function plannedContent(source, setup, plan, { lazy, onPlan }) {
   const { map } = setup;
   const { game, packageEntries, ahead: wanted, bundles, background, later = [] } = plan;
   const { bytes, map: sizedMap } = await sizeOf(source, plan, mapEntry(setup));
-  onPlan?.(
+  await onPlan?.(
     loadPlan({
       lazy,
       files: wanted.length,

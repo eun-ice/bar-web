@@ -39,17 +39,36 @@ async function instantiate(url, imports, { fetchFn, wasm }) {
   }
 }
 
+// The program, fetched and compiled while something else is waited for: programLoader's `compiled`.
+// null when that did not work.
+export async function compileAhead(url, { fetchFn = fetch, wasm = WebAssembly } = {}) {
+  try {
+    return await wasm.compileStreaming(await fetchFn(url));
+  } catch {
+    return null; // programLoader loads it itself, and tells what is wrong
+  }
+}
+
+const instantiateCompiled = async (module, imports, wasm) => ({
+  module,
+  instance: await wasm.instantiate(module, imports),
+});
+
 // The Emscripten module's `instantiateWasm`, and `failed`, which rejects when there is no program
-// to be had. options: persist's (download.mjs), fetchFn, and onReady() once it is there.
+// to be had. options: persist's (download.mjs), fetchFn, `compiled` (compileAhead), and onReady()
+// once it is there.
 export function programLoader(url, options) {
-  const { fetchFn = fetch, wasm = WebAssembly, onReady = () => {}, ...persisting } = options;
+  const { fetchFn = fetch, wasm = WebAssembly, compiled = null, ...others } = options;
+  const { onReady = () => {}, ...persisting } = others;
   let fail;
   const failed = new Promise((_, reject) => {
     fail = reject;
   });
   failed.catch(() => {}); // whoever waits for the engine hears it
   const instantiateWasm = (imports, receive) => {
-    persist(() => instantiate(url, imports, { fetchFn, wasm }), persisting)
+    const load = () => persist(() => instantiate(url, imports, { fetchFn, wasm }), persisting);
+    Promise.resolve(compiled)
+      .then((module) => (module ? instantiateCompiled(module, imports, wasm) : load()))
       .then(({ instance, module }) => {
         onReady();
         receive(instance, module);

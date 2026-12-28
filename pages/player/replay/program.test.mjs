@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createLine } from "./line.mjs";
-import { programBytesOf, programLoader } from "./program.mjs";
+import { compileAhead, programBytesOf, programLoader } from "./program.mjs";
 
 test("the program's size is asked of the server by the script's name", async () => {
   let asked;
@@ -76,4 +76,27 @@ test("a program that does not compile, or has no memory, is not asked for again"
 test("a missing program fails at once", async () => {
   const { asked, result } = await load(new Response("", { status: 404 }));
   assert.deepEqual([asked.length, result.reason], [1, "missing"]);
+});
+
+const EMPTY_MODULE = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
+const compiledProgram = () =>
+  new Response(EMPTY_MODULE, { headers: { "content-type": "application/wasm" } });
+const loadCompiled = (compiled, fetchFn) => {
+  const { instantiateWasm } = programLoader(URL_, { line: createLine(), compiled, fetchFn });
+  return new Promise((resolve) => instantiateWasm({}, (...both) => resolve(both)));
+};
+
+test("a program compiled ahead is not asked for again", async () => {
+  const compiled = compileAhead(URL_, { fetchFn: async () => compiledProgram() });
+  const never = async () => assert.fail("asked for again");
+  const [instance, module] = await loadCompiled(compiled, never);
+  assert.ok(instance instanceof WebAssembly.Instance);
+  assert.ok(module instanceof WebAssembly.Module);
+});
+
+test("a program that did not come ahead is loaded as ever", async () => {
+  const compiled = compileAhead(URL_, { fetchFn: async () => new Response("", { status: 404 }) });
+  assert.equal(await compiled, null);
+  const [instance] = await loadCompiled(compiled, async () => compiledProgram());
+  assert.ok(instance instanceof WebAssembly.Instance);
 });
