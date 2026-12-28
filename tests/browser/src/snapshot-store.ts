@@ -2,13 +2,12 @@
 // their content, and index.json (pages/player/snapshot/index-file.mjs).
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, openAsBlob, readFileSync, writeFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { brotliCompress, constants } from "node:zlib";
 import { keyOf } from "../../../pages/player/snapshot/description.mjs";
-import { headOf } from "../../../pages/player/snapshot/image.mjs";
 import { INDEX_FORMAT, snapshotsOf } from "../../../pages/player/snapshot/index-file.mjs";
+import { smallImage } from "./snapshot-layout.ts";
 
 const compress = promisify(brotliCompress);
 
@@ -52,8 +51,8 @@ export async function addSnapshot(
   imagePath: string,
   quality: number,
 ): Promise<SnapshotEntry> {
-  const { description, threads } = await headOf((await openAsBlob(imagePath)).stream());
-  const image = await readFile(imagePath);
+  const { image, head } = await smallImage((await openAsBlob(imagePath)).stream());
+  const { description, threads } = head;
   const packed = await compress(image, brotliOptions(image.length, quality));
   const file = snapshotFileName(image);
   const entry = { key: await keyOf(description), threads, file, bytes: packed.length };

@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { copyMemory, headOf, imageParts, PAGE_BYTES, readImage, usedRuns } from "./image.mjs";
+import {
+  copyMemory,
+  headOf,
+  imageParts,
+  PAGE_BYTES,
+  readImage,
+  slicesOf,
+  usedRuns,
+} from "./image.mjs";
 
 const memoryWith = (pages, used) => {
   const memory = new Uint8Array(pages * PAGE_BYTES);
@@ -10,10 +18,10 @@ const memoryWith = (pages, used) => {
 
 const streamOf = (parts) => new Blob(parts).stream();
 
-async function roundTrip(memory, state) {
+async function roundTrip(memory, state, groups) {
   let restored;
   const image = await readImage(
-    streamOf(imageParts(copyMemory(memory), state)),
+    streamOf(imageParts(copyMemory(memory, groups), state)),
     ({ memoryBytes }) => {
       restored = new Uint8Array(memoryBytes);
       return restored;
@@ -32,6 +40,24 @@ test("only pages that are not all zero are used, neighbours as one run", () => {
 test("an image gives back the memory", async () => {
   const memory = memoryWith(100, [0, 3, 4, 99]);
   const { restored } = await roundTrip(memory, {});
+  assert.deepEqual(restored, memory);
+});
+
+test("runs are cut where a slice of eight pages ends", () => {
+  assert.deepEqual(slicesOf([[6, 12]]), [
+    [6, 2],
+    [8, 8],
+    [16, 2],
+  ]);
+});
+
+test("an image gives back pages stored as records", async () => {
+  const memory = memoryWith(20, [0, 1, 6, 7, 8, 9]);
+  const groups = [
+    { width: 1, runs: [[0, 2]] },
+    { width: 40, runs: [[6, 4]] },
+  ];
+  const { restored } = await roundTrip(memory, {}, groups);
   assert.deepEqual(restored, memory);
 });
 

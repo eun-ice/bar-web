@@ -1,11 +1,15 @@
 // The snapshot of an engine as one file, readable while it comes:
 //   magic "BWSN", u32 format version, u32 length of the head, the head (JSON), then the contents
 //   of the head's `files` and `pieces` (pieces.mjs) and the memory's used pages, in order.
-// The head: {memoryBytes, runs, files, pieces, links, directories, streams, ...}. `runs` are the used
-// pages as [first page, count]; all others are zero, as a new memory is.
+// The head: {memoryBytes, groups, files, pieces, links, directories, streams, ...}. `groups` are the
+// used pages, [{width, runs}] with runs of [first page, count]; all others are zero, as a new memory
+// is. A group's pages are stored slice by slice as records of `width` bytes (columns.mjs).
 
-export const IMAGE_VERSION = 1;
+import { fromColumns, toColumns } from "./columns.mjs";
+
+export const IMAGE_VERSION = 2;
 export const PAGE_BYTES = 4096;
+const SLICE_PAGES = 8;
 const MAGIC = 0x4e535742; // "BWSN"
 const PREFIX_BYTES = 12;
 
@@ -31,13 +35,30 @@ export function usedRuns(bytes) {
 const pagesOf = (memory, [page, count]) =>
   memory.subarray(page * PAGE_BYTES, (page + count) * PAGE_BYTES);
 
-// A copy of the memory's used pages: {memoryBytes, runs, pages}.
-export function copyMemory(memory) {
-  const runs = usedRuns(memory);
+// The runs, cut where a slice of the memory ends.
+export function slicesOf(runs) {
+  const slices = [];
+  for (const [first, count] of runs) {
+    for (let page = first; page < first + count; ) {
+      const end = Math.min(first + count, page - (page % SLICE_PAGES) + SLICE_PAGES);
+      slices.push([page, end - page]);
+      page = end;
+    }
+  }
+  return slices;
+}
+
+const stored = (memory, { width, runs }) =>
+  width === 1
+    ? runs.map((run) => pagesOf(memory, run).slice())
+    : slicesOf(runs).map((slice) => toColumns(pagesOf(memory, slice), width));
+
+// A copy of the memory's used pages: {memoryBytes, groups, pages}.
+export function copyMemory(memory, groups = [{ width: 1, runs: usedRuns(memory) }]) {
   return {
     memoryBytes: memory.length,
-    runs,
-    pages: runs.map((run) => pagesOf(memory, run).slice()),
+    groups,
+    pages: groups.flatMap((group) => stored(memory, group)),
   };
 }
 
@@ -104,6 +125,19 @@ export const headOf = (stream) => readHead(new Filler(stream));
 
 const pageCount = (runs) => runs.reduce((sum, [, count]) => sum + count, 0);
 
+async function fillRecords(filler, target, width) {
+  const columns = await filler.fill(new Uint8Array(target.length));
+  fromColumns(columns, width, target);
+}
+
+async function fillGroup(filler, memory, { width, runs }, onPages) {
+  for (const run of width === 1 ? runs : slicesOf(runs)) {
+    const target = pagesOf(memory, run);
+    await (width === 1 ? filler.fill(target) : fillRecords(filler, target, width));
+    onPages(run[1]);
+  }
+}
+
 // Reads an image from a stream of bytes. `makeMemory(head)` gives the memory's bytes, all zero,
 // once the head is there. Answers the head with the contents of the files and pieces.
 // onRead(share) hears how much of the memory has come, from 0 to 1.
@@ -119,12 +153,12 @@ export async function readImage(stream, makeMemory, onRead = () => {}) {
   };
   const files = await contents(head.files);
   const pieces = await contents(head.pieces);
-  const pages = pageCount(head.runs);
+  const pages = pageCount(head.groups.flatMap(({ runs }) => runs));
   let read = 0;
-  for (const run of head.runs) {
-    await filler.fill(pagesOf(memory, run));
-    read += run[1];
+  const onPages = (count) => {
+    read += count;
     onRead(read / pages);
-  }
+  };
+  for (const group of head.groups) await fillGroup(filler, memory, group, onPages);
   return { ...head, files, pieces };
 }
