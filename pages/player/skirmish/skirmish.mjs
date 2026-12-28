@@ -10,6 +10,7 @@ import {
 } from "../../../renderer/ts/scene/dist/index.js";
 import { finerModelsAt } from "../../shared/finer-models.mjs";
 import { readSite } from "../../shared/site-config.mjs";
+import { browserStorage } from "../../shared/storage.mjs";
 import { clock } from "../../ui/clock.mjs";
 import { noteStep, sampling, track } from "../../usage/track.mjs";
 import { startOfBarConfig, watchBarConfig } from "../barui/bar-config.mjs";
@@ -18,6 +19,8 @@ import { ADMITTED_PANELS } from "../barui/luaui-barui.mjs";
 import { startQuality } from "../barui/option-settings.mjs";
 import { resetPageSettings } from "../barui/reset-settings.mjs";
 import { mirrorToWindow } from "../barui/window-mirror.mjs";
+import { isEarlySetup } from "../early/early-answers.mjs";
+import { beginEarly, withEarly } from "../early/early-run.mjs";
 import { createDataSource } from "../features/data-source.mjs";
 import { inputSettings } from "../features/input-settings.mjs";
 import { createMapMetal } from "../features/map-metal.mjs";
@@ -28,6 +31,7 @@ import { gameStore } from "../history/game-store.mjs";
 import { installCensus } from "../memory/census.mjs";
 import { watchMemory } from "../memory/memory-watch.mjs";
 import { errorText } from "../replay/error-text.mjs";
+import { loadMemory } from "../replay/load-memory.mjs";
 import { mountSound } from "../sound/mount-sound.mjs";
 import { watchHandoverPing } from "../spectate/game-ping.mjs";
 import { framedLobby, reportConnect } from "../spectate/handover.mjs";
@@ -299,6 +303,7 @@ async function play(run, page, worker, options) {
       1000,
       { onCaughtUp: (seconds) => track("catch_up", { seconds }) },
     );
+  const early = run.early?.settle() ?? false;
   const channel = new CommandChannel(engine.memory.buffer, commands);
   const answerChannel = new AnswerChannel(engine.memory.buffer, answers);
   const source = createDataSource({ channel, answers: answerChannel });
@@ -380,7 +385,9 @@ async function play(run, page, worker, options) {
       ? startOutlines(run.setup)
       : battleOutlines(run.net?.online?.game?.battle),
     chat: chatOf(run),
+    keepView: early,
   });
+  if (early) await handOver(run, source);
   globalThis.skirmish = run.play.skirmish;
   run.speed = speedControlOf(run, viewer);
   // for scripts
@@ -429,6 +436,26 @@ async function play(run, page, worker, options) {
   if (options.stopWhenChecked && runsCheck(options))
     return { checked: true, played: viewer.units.frame };
   return ended(run, await gameOutcome(viewer, run.team));
+}
+
+// The start chosen on the early map goes to the engine, and the game's own picture shows.
+function handOver({ early, viewer, play }, source) {
+  return early.handOver({
+    viewer,
+    query: async (request) => JSON.parse(await source.request(request)),
+    cardShown: () => play.host.part("start-placing")?.report().phase,
+  });
+}
+
+// The map before the engine has loaded, where the page can: a game of one's own that waits for
+// the player's start.
+function earlyMapOf(run, { hostRoom, net, setup, source }, options) {
+  if (!options.early || options.autoReady || runsCheck(options)) return null;
+  if (net || hostRoom || !isEarlySetup(setup)) return null;
+  const { rendering, loadScreen, phases } = run;
+  const lastMs = loadMemory(browserStorage(), location.pathname).last();
+  const quality = startQuality(run.barStart.config, presetNow());
+  return beginEarly({ source, setup, rendering, quality, lastMs }, { loadScreen, phases });
 }
 
 // Only for a local game on a computer. A phone's menu pauses, a server sets a network game's speed.
@@ -616,11 +643,15 @@ export async function startSkirmish(manifestUrl, page, options, game) {
     models: true,
   });
   worker.postMessage(workerRequest(manifestUrl, options, game, run.barStart));
+  run.early = earlyMapOf(run, game, options);
+  if (run.early) run.loadScreen = withEarly(run.loadScreen, run.early);
+  globalThis.early = run.early; // for scripts
   const gpuLost = graphicsLost(run, () => worker.terminate());
   const cannotDraw = rendererMissing(run.rendering, stopUndrawn(worker, run));
   const stopped = watched.done.then((done) => engineStopped(run, done));
   const end = await Promise.race([
     play(run, page, watched, options).catch((e) => {
+      run.early?.stop();
       run.loadFailed(errorText(e));
       return { error: `skirmish: ${errorText(e)}` };
     }),
@@ -631,6 +662,7 @@ export async function startSkirmish(manifestUrl, page, options, game) {
     ...(run.net ? [connectionLost(run)] : []),
     ...(run.friendRoom ? [hostEnded(run.friendRoom).then(() => hostGone(run))] : []),
   ]);
+  run.early?.stop();
   if (end.error) run.record?.end(end.error === CONNECTION_LOST ? "disconnected" : "crash");
   clearInterval(loading);
   clearInterval(run.catchUp);

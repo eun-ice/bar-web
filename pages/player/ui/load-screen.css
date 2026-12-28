@@ -2,6 +2,10 @@
    picture where the page has one behind it, the heading in the middle, the stages and the log
    at the bottom. */
 
+.load-screen[hidden] {
+  display: none;
+}
+
 /* The map's picture (viewer/map-backdrop.mjs), dimmed, until the game's first picture. */
 .map-backdrop {
   position: fixed;

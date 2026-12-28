@@ -7,6 +7,7 @@
 //   memory=1        count allocations and sample memory once a second (memory/memory-watch.mjs)
 //   uipanels=A,B    admit only these panels by file name, `none` for the bridge alone
 //   background=M    background model fetch order: needed (default) or plan
+//   early=0         the loading screen until the engine has loaded, no map before it (early/)
 //   workers=N       the engine's threads
 //   renderer=R      webgpu, webgl2 or auto
 //   speed=N         game speed once it runs, so an idle player's loss comes in seconds
@@ -44,6 +45,7 @@ export function skirmishOptions(params, storage) {
   const options = {
     workers: workersFromParams(params, storage),
     background: params.get("background") ?? undefined,
+    early: params.get("early") !== "0",
     rendererChoice,
     renderer: rendererSetting(rendererChoice),
     speed: wholeOr(params, "speed", 0),

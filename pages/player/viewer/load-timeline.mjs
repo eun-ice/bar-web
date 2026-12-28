@@ -33,7 +33,7 @@ const firstAt = (phases, names) => {
 
 // {files_ms, program_ms, ...}: each stretch's milliseconds, from the first phase on.
 export function loadTimeline(phases) {
-  let from = phases[0]?.atMs;
+  let from = phases.length > 0 ? Math.min(...phases.map((p) => p.atMs)) : undefined;
   const spans = {};
   for (const [field, ...ends] of MILESTONES) {
     const at = firstAt(phases, ends);
