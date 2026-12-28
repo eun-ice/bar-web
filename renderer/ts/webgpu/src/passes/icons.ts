@@ -27,7 +27,7 @@ export const ICON_PIPELINE: PipelineSpec = {
 
 export class IconGpu {
   private readonly device: GPUDevice;
-  private readonly atlas: GPUTexture;
+  private made: GPUTexture | null = null;
   private readonly pass: InstancedPass;
   private readonly marks: InstancedPass; // the small pictures over units (unit-marks.ts)
   private readonly pictures: InstancedPass; // the orders' (order-pictures.ts)
@@ -39,22 +39,26 @@ export class IconGpu {
     teams: GPUBuffer,
   ) {
     this.device = device;
-    const atlas = device.createTexture({
+    const sampler = linearSampler(device);
+    const spec: InstancedPassSpec = {
+      floats: ICON_FLOATS,
+      vertices: 6,
+      resources: (icons) => [uniforms, icons, teams, this.atlas.createView(), sampler],
+    };
+    this.pass = new InstancedPass(device, pipeline, spec);
+    this.marks = new InstancedPass(device, pipeline, spec);
+    this.pictures = new InstancedPass(device, pipeline, spec);
+  }
+
+  // 17 MB of memory: made once something is drawn or written, as a map alone has no icons.
+  private get atlas(): GPUTexture {
+    this.made ??= this.device.createTexture({
       size: [ATLAS_SIZE, ATLAS_SIZE],
       mipLevelCount: ATLAS_LEVELS,
       format: "rgba8unorm",
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
     });
-    const sampler = linearSampler(device);
-    this.atlas = atlas;
-    const spec: InstancedPassSpec = {
-      floats: ICON_FLOATS,
-      vertices: 6,
-      resources: (icons) => [uniforms, icons, teams, atlas.createView(), sampler],
-    };
-    this.pass = new InstancedPass(device, pipeline, spec);
-    this.marks = new InstancedPass(device, pipeline, spec);
-    this.pictures = new InstancedPass(device, pipeline, spec);
+    return this.made;
   }
 
   /** Writes one icon's pixels (CELL × CELL RGBA8) into its cell of the atlas, every mip level. */
