@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { loadTimeline, markOnce, pageMs } from "./load-timeline.mjs";
+import { loadTimeline, markOnce, pageMs, snapshotUse } from "./load-timeline.mjs";
 
 const phases = (entries) => entries.map(([phase, atMs]) => ({ phase, atMs }));
 
@@ -67,4 +67,10 @@ test("a phase is marked once, at its first time", () => {
   assert.equal(markOnce(marked, "shown", 100.4), true);
   assert.equal(markOnce(marked, "shown", 200), false);
   assert.deepEqual(marked, [{ phase: "shown", atMs: 100 }]);
+});
+
+test("a start tells whether it went on from a snapshot, refused one or had none", () => {
+  assert.equal(snapshotUse([{ phase: "snapshot-found" }, { phase: "snapshot-read" }]), "used");
+  assert.equal(snapshotUse([{ phase: "snapshot-refused" }, { phase: "content" }]), "refused");
+  assert.equal(snapshotUse([{ phase: "content" }]), undefined);
 });

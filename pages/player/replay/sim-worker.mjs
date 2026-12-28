@@ -764,7 +764,7 @@ async function gameInputs(manifest, request, description, settings) {
     });
     const inputs = await resumedInputs(manifest, request);
     const snapshot = await bringing;
-    mark("snapshot-read");
+    mark(snapshot ? "snapshot-read" : "snapshot-refused");
     if (snapshot) return { inputs: withMapParts(inputs, snapshot.state.pieces), snapshot };
   }
   return { inputs: await runInputs(manifest, request), snapshot: null };

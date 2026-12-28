@@ -316,7 +316,7 @@ export const SKIRMISH = {
     },
   },
   skirmish_loaded: {
-    when: "the game's first picture after its start is drawn: milliseconds since the page opened, the player's placing included; the load's parts in milliseconds, each from the one before (files: looked up and downloaded; program: the engine's program fetched and started; boot: the engine until it opens the archives; archive: the archives checked; map, game: loaded, the game until its first frame or, where the player places a start, until the map shows; shown: from a first frame until the map shows; ready: from then until a frame after the start is drawn, the player's placing included), a part the load did not go through left out; the megabytes downloaded and found stored",
+    when: "the game's first picture after its start is drawn: milliseconds since the page opened, the player's placing included; the load's parts in milliseconds, each from the one before (files: looked up and downloaded; program: the engine's program fetched and started; boot: the engine until it opens the archives; archive: the archives checked; map, game: loaded, the game until its first frame or, where the player places a start, until the map shows; shown: from a first frame until the map shows; ready: from then until a frame after the start is drawn, the player's placing included), a part the load did not go through left out; the megabytes downloaded and found stored; whether the game went on from a snapshot of its loaded state (used) or one was found but could not be used and the game loaded (refused), left out where there was none",
     fields: {
       ms: "int",
       files_ms: "int?",
@@ -329,6 +329,7 @@ export const SKIRMISH = {
       ready_ms: "int?",
       mb: "int?",
       stored_mb: "int?",
+      snapshot: "word?",
     },
   },
   skirmish_progress: {

@@ -40,7 +40,7 @@ import { finerModels } from "../viewer/finer-models.mjs";
 import { markFirstPicture } from "../viewer/first-picture.mjs";
 import { mountHud } from "../viewer/hud.mjs";
 import { endLoadScreen } from "../viewer/load-end.mjs";
-import { loadTimeline, markOnce } from "../viewer/load-timeline.mjs";
+import { loadTimeline, markOnce, snapshotUse } from "../viewer/load-timeline.mjs";
 import { showMapBackdrop } from "../viewer/map-backdrop.mjs";
 import { loadMapTexture } from "../viewer/map-texture.mjs";
 import { enableDecals, enableModels, iconAssets } from "../viewer/model-assets.mjs";
@@ -277,7 +277,8 @@ async function play(run, page, worker, options) {
   run.viewer = viewer;
   run.device = device;
   markFirstPicture(run.phases, viewer, {
-    onPicture: (ms) => trackLoaded(ms, loadTimeline(run.phases), run.loadBytes?.()),
+    onPicture: (ms) =>
+      trackLoaded(ms, loadTimeline(run.phases), run.loadBytes?.(), snapshotUse(run.phases)),
   });
   // the minimap alone, BAR's info panel shows the selection
   run.hud = mountHud(document.body, viewer, {

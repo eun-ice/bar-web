@@ -124,6 +124,12 @@ test("a load's fields: its time, its parts and its megabytes, all the catalogue'
   assert.ok(checkedEvent("skirmish_loaded", fields));
 });
 
+test("a load tells how it used a snapshot", () => {
+  const fields = loadedFields(5000, {}, {}, "used");
+  assert.deepEqual(fields, { ms: 5000, snapshot: "used" });
+  assert.ok(checkedEvent("skirmish_loaded", fields));
+});
+
 test("a load without its parts or bytes still has its time", () => {
   assert.deepEqual(loadedFields(21000, {}), { ms: 21000 });
   assert.ok(checkedEvent("skirmish_loaded", { ms: 21000 }));
