@@ -1,10 +1,13 @@
 // While a visitor has the setup card open, what the chosen setup needs until its map shows is fetched
 // by the simulation worker that then runs the game (replay/sim-worker.mjs `ahead`), so that pressing
 // start waits for less. It begins once the page, the card and its map's picture are there, SETTLE_MS
-// after the last change.
+// after the last change. Only for the first map (data/pinned-map.mjs), of which a start needs some parts:
+// any other is needed whole, up to 138 MB, too much for somebody who may only be looking.
 //   const ahead = createStartAhead(request, options);   request: {manifest, arch, source, origins}
 //   ahead.choose(setup, pictured)   the card's choice now, a promise, and when it is drawn
 //   ahead.take()                    the worker, for the start, or null where nothing was begun
+
+import { pinnedMap } from "../data/pinned-map.mjs";
 
 export const SETTLE_MS = 500;
 
@@ -60,7 +63,7 @@ export function createStartAhead(
     const choice = {};
     latest = choice;
     const [chosen] = await Promise.all([setup, pictured, pageReady, settle()]);
-    if (latest === choice) begin(chosen);
+    if (latest === choice && pinnedMap(chosen.map)) begin(chosen);
   };
   return {
     choose: (setup, pictured) => choose(setup, pictured).catch(() => {}),
