@@ -38,6 +38,7 @@ function create({
     if (size === last || size <= 0) return;
     last = size;
     minimap.place({ size });
+    viewer.redraw();
   };
   check();
   const timer = setInterval(check, CHECK_MS);

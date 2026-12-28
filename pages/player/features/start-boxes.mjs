@@ -29,8 +29,10 @@ function create({ viewer, shapes, query, startOutlines = null, openingFrames = 0
     if (viewer.playback.frame > 0) seen = { ...seen, placing: false };
     const answer = readStartAnswer(await query("startboxes").catch(() => null));
     if (over()) return end(); // the game started while the answer was on its way
+    const before = JSON.stringify(seen);
     seen = outlined(answer, startOutlines, viewer);
     shapes.set("start-boxes", startShapes(seenStarts(seen, viewer.sight.allyTeam)));
+    if (JSON.stringify(seen) !== before) viewer.redraw(); // a paused picture shows a start at once
     return true;
   };
   const stopPolling = pollEvery(POLL_MS, poll);

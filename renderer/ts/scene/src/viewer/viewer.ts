@@ -162,6 +162,11 @@ export class Viewer {
     this.rest.calm(performance.now());
   }
 
+  /** Draws a paused picture again: a page showed something else in it (shapes, the minimap's place). */
+  redraw(): void {
+    this.rest.stir(performance.now());
+  }
+
   /** What the backend's device supports (BC textures, texture size, timestamps, samples). */
   get caps() {
     return this.backend.caps;
