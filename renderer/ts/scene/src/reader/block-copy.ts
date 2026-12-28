@@ -51,10 +51,15 @@ const ALIGN = 64;
 
 const align = (n: number) => Math.ceil(n / ALIGN) * ALIGN;
 
+// A frame of no units, for a block copied before the game's first frame.
+function noFrame(): Uint32Array {
+  const words = new Uint32Array(FrameSlot.bytes / 4);
+  words[FrameSlot.recordsOffset / 4] = FrameSlot.bytes;
+  return words;
+}
+
 // The latest complete frame's slot header and records, or null if it is being written.
-function latestSlot(u32: Uint32Array, slotWords: number[]): Uint32Array | null {
-  const published = Atomics.load(u32, Header.publishCount / 4);
-  if (published === 0) return null;
+function latestSlot(u32: Uint32Array, slotWords: number[], published: number): Uint32Array | null {
   const slot = slotWords[(published - 1) % slotWords.length];
   const before = Atomics.load(u32, slot + FrameSlot.sequence / 4);
   if ((before & 1) !== 0) return null;
@@ -63,7 +68,12 @@ function latestSlot(u32: Uint32Array, slotWords: number[]): Uint32Array | null {
   return Atomics.load(u32, slot + FrameSlot.sequence / 4) === before ? words : null;
 }
 
-export function compactBlockCopy(buffer: ArrayBufferLike, blockOffset: number): Uint8Array | null {
+/** `beforeStart`: a block whose game has published no frame yet is copied too, as one (else null). */
+export function compactBlockCopy(
+  buffer: ArrayBufferLike,
+  blockOffset: number,
+  { beforeStart = false } = {},
+): Uint8Array | null {
   const header = new Uint32Array(buffer, blockOffset, 64);
   const word = (field: number) => header[field / 4];
   const slotOffset = word(Header.frameSlotOffset);
@@ -73,7 +83,9 @@ export function compactBlockCopy(buffer: ArrayBufferLike, blockOffset: number): 
     { length: word(Header.frameSlotCount) },
     (_, i) => slotOffset / 4 + i * stride,
   );
-  const frame = latestSlot(u32, slots);
+  const published = Atomics.load(u32, Header.publishCount / 4);
+  if (published === 0 && !beforeStart) return null;
+  const frame = published === 0 ? noFrame() : latestSlot(u32, slots, published);
   if (frame === null) return null;
   const count = frame[FrameSlot.unitCount / 4];
   const slotBytes = align(FrameSlot.bytes + Math.max(1, count) * UNIT_RECORD_WORDS * 4);
@@ -121,9 +133,9 @@ export function compactBlockCopy(buffer: ArrayBufferLike, blockOffset: number): 
   out[Header.blockBytes / 4] = copy.length;
   out[Header.frameSlotBytes / 4] = slotBytes;
   out[Header.frameSlotCapacity / 4] = Math.max(1, count);
-  out[Header.publishCount / 4] = 1;
+  out[Header.publishCount / 4] = Math.min(1, published);
   out.set(frame, slotOffset / 4);
-  out[slotOffset / 4 + FrameSlot.sequence / 4] = 2;
+  out[slotOffset / 4 + FrameSlot.sequence / 4] = 2 * Math.min(1, published);
   out[(slotOffset + slotBytes) / 4 + FrameSlot.recordsOffset / 4] = FrameSlot.bytes;
   out.set(pieces.directory, directoryOffset / 4);
   out.set(pieces.pool, poolOffset / 4);
