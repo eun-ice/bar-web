@@ -332,6 +332,14 @@ export const SKIRMISH = {
       ahead_mb: "int?",
     },
   },
+  skirmish_early_map: {
+    when: "the page shows a skirmish's map before the engine has loaded, and the player can choose a start (milliseconds since the page opened); a load without this event has only its loading screen",
+    fields: { ms: "int" },
+  },
+  skirmish_handed_over: {
+    when: "the map shown early gave way to the game's own picture (milliseconds since the page opened): whether the player had placed a start and pressed Ready by then, and whether the engine took them",
+    fields: { ms: "int", placed: "bool", ready: "bool", taken: "bool" },
+  },
   skirmish_progress: {
     when: "every minute while a game runs (its game time so far; whether this client is out of sync; the engine's memory in MiB, by 64, once it runs)",
     fields: { seconds: "int", desync: "bool", memory_mb: "int?" },

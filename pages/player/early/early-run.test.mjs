@@ -19,6 +19,7 @@ function fakeViewer() {
 // The run with a layer whose player chose `choice`; `log` tells what happened to it.
 function begin({ choice = { place: null, ready: false }, early = {} } = {}) {
   const log = [];
+  const told = []; // for the usage statistics
   const layer = {
     viewer: fakeViewer(),
     choice: () => choice,
@@ -33,12 +34,14 @@ function begin({ choice = { place: null, ready: false }, early = {} } = {}) {
     {
       loadScreen: { hide: (on) => log.push(on ? "hide" : "show") },
       phases,
+      onShown: () => told.push("shown"),
+      onHandedOver: (choice) => told.push(choice),
       read: async () => early,
       start: async () => layer,
       parent: null,
     },
   );
-  return { run, log, phases, layer };
+  return { run, log, told, phases, layer };
 }
 
 // The engine once it lets the player place.
@@ -70,7 +73,7 @@ test("the map takes the loading screen's place, and hears of the load", async ()
 });
 
 test("the start and Ready go to the engine, and the camera stays where it was", async () => {
-  const { run, log, layer } = begin({ choice: { place: [600, 1500], ready: true } });
+  const { run, log, told, layer } = begin({ choice: { place: [600, 1500], ready: true } });
   await run.begun;
   layer.viewer.camera.distance = 777;
   const viewer = fakeViewer();
@@ -78,6 +81,7 @@ test("the start and Ready go to the engine, and the camera stays where it was", 
   await handOver(run, query, viewer);
   assert.deepEqual([...new Set(sent)], ["place 600 1500", "ready"]);
   assert.equal(viewer.camera.distance, 777);
+  assert.deepEqual(told, ["shown", { placed: true, ready: true, taken: true }]);
   assert.equal(log.at(-1), "leave");
 });
 

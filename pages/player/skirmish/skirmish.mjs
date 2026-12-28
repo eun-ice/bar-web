@@ -86,7 +86,15 @@ import { battleOutlines, PLAYER_ALLY_TEAM, PLAYER_TEAM, startOutlines } from "./
 import { bottomOfLabels, mountSpeedControl } from "./speed-control.mjs";
 import { makeSimWorker } from "./start-ahead.mjs";
 import { isDuel, teamNames } from "./team-names.mjs";
-import { gameSeconds, trackEnd, trackLoaded, trackProgress, trackStart } from "./usage-events.mjs";
+import {
+  gameSeconds,
+  trackEarlyMap,
+  trackEnd,
+  trackHandedOver,
+  trackLoaded,
+  trackProgress,
+  trackStart,
+} from "./usage-events.mjs";
 
 const STATUS_MS = 250;
 const OUTCOME_MS = 500;
@@ -455,7 +463,11 @@ function earlyMapOf(run, { hostRoom, net, setup, source }, options) {
   const { rendering, loadScreen, phases } = run;
   const lastMs = loadMemory(browserStorage(), location.pathname).last();
   const quality = startQuality(run.barStart.config, presetNow());
-  return beginEarly({ source, setup, rendering, quality, lastMs }, { loadScreen, phases });
+  const told = {
+    onShown: () => trackEarlyMap(),
+    onHandedOver: (choice) => trackHandedOver(choice),
+  };
+  return beginEarly({ source, setup, rendering, quality, lastMs }, { loadScreen, phases, ...told });
 }
 
 // Only for a local game on a computer. A phone's menu pauses, a server sets a network game's speed.

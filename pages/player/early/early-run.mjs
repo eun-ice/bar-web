@@ -33,10 +33,19 @@ async function placeGiven(early, query) {
 }
 
 // game: {source, setup, rendering, quality, lastMs}; loadScreen: ui/load-screen.mjs; phases: the
-// run's. `read` and `start` are replaced by tests.
+// run's; onShown, onHandedOver({placed, ready, taken}): for the usage statistics. `read` and `start`
+// are replaced by tests.
 export function beginEarly(
   game,
-  { loadScreen, phases, read = readEarlyMap, start = startEarly, parent = document.body },
+  {
+    loadScreen,
+    phases,
+    onShown = () => {},
+    onHandedOver = () => {},
+    read = readEarlyMap,
+    start = startEarly,
+    parent = document.body,
+  },
 ) {
   let shown = null; // startEarly's, while the layer shows
   let over = false;
@@ -47,13 +56,14 @@ export function beginEarly(
     loadScreen.hide(false);
   };
   const begun = (async () => {
-    const early = await read(game.source, game.setup.map.name);
+    const early = await read(game.source, game.setup);
     if (!early || over) return;
     const layer = await start(parent, { ...game, early, onLost: stop });
     if (over) return layer.stop();
     shown = layer;
     loadScreen.hide(true);
     markOnce(phases, "early-map");
+    onShown();
   })().catch((e) => console.warn(`[early] the map was not shown early: ${e?.message ?? e}`));
 
   return {
@@ -81,11 +91,13 @@ export function beginEarly(
       while (layer.pressed()) await nextFrame();
       copyCamera(layer.viewer, viewer);
       await drawnTwice(viewer);
-      const last = given && (await placeGiven(layer, query));
-      if (last && layer.choice().ready) await query("ready");
+      const taken = given && (await placeGiven(layer, query));
+      const { place, ready } = layer.choice();
+      if (taken && ready) await query("ready");
       shown = null;
       layer.leave();
       markOnce(phases, "handed-over");
+      onHandedOver({ placed: place !== null, ready, taken });
     },
   };
 }
