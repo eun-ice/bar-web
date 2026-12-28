@@ -278,6 +278,7 @@ export function startPlay({
   onQuit = () => location.assign(location.pathname),
   startOutlines = null,
   chat = null,
+  keepView = false,
 }) {
   viewer.cameraKeys = PLAY_CAMERA_KEYS;
   viewer.edgeScroll = true;
@@ -297,6 +298,7 @@ export function startPlay({
     minimapSettings,
     onMusic,
     startOutlines,
+    keepView,
   };
   const host = createHost(SKIRMISH_FEATURES, liveWith(ui), context);
   viewer.edgePanels = (at) => host.part("barui")?.covers(at) ?? false;

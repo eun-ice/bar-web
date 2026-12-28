@@ -33,6 +33,7 @@ test("an empty list that came as an object, or no answer, reads as empty", () =>
     starts: [],
     placing: false,
     ready: false,
+    loading: false,
     team: null,
     allyTeam: null,
     draft: null,

@@ -21,6 +21,7 @@ import {
   Phase,
   panelWords,
   phaseOf,
+  takesClicks,
   whereToPlace,
 } from "./start-placing-model.mjs";
 
@@ -91,7 +92,7 @@ function drawStarts(context, viewer, canvas, answer) {
   for (const start of answer.starts) drawStart(context, viewer, start, size);
 }
 
-function panelOf(onReady, touch) {
+function panelOf(onReady, touch, footer) {
   const title = element("h2");
   const help = element("p");
   const where = element("p", { className: "start-where" }); // in the help's stead on a phone
@@ -103,17 +104,19 @@ function panelOf(onReady, touch) {
   const root = element("section", { className: "problem-card start-panel", hidden: true }, [
     element("div", {}, [title, help, where, turn, hint]),
     element("div", { className: "actions" }, [button]),
+    ...(footer ? [footer] : []),
   ]);
   root.setAttribute("aria-label", "Place your commander");
   return {
     root,
-    show(phase, turn, box) {
-      const words = panelWords(phase, touch, turn);
+    show(phase, { turn, box, loading }) {
+      const words = panelWords(phase, touch, turn, loading);
       root.hidden = false;
       title.textContent = words.title;
       help.textContent = words.help;
       where.textContent = phase === Phase.Choosing ? whereToPlace(box, touch) : "";
-      button.textContent = words.button;
+      button.hidden = words.button === null;
+      button.textContent = words.button ?? "";
       button.disabled = !words.enabled;
       button.classList.toggle("primary", !words.minor);
     },
@@ -124,17 +127,18 @@ function panelOf(onReady, touch) {
   };
 }
 
-function create({ viewer, canvas, root, gameData, host }) {
+// `footer`: an element at the card's foot. `keepView`: the camera stays where the player has it.
+function create({ viewer, canvas, root, gameData, host, footer = null, keepView = false }) {
   const layer = createScreenLayer(viewer, canvas, "start-layer");
   const sent = { placed: 0, outside: 0, ready: 0 };
   const read = () => host.part("start-boxes")?.report();
   let down = null;
   let shown = null; // phase
   let shownTurn = null;
-  let focused = false;
+  let focused = keepView;
   let hintTimer = null;
   const touch = globalThis.matchMedia?.("(pointer: coarse)").matches ?? false;
-  const panel = panelOf(() => ready(), touch);
+  const panel = panelOf(() => ready(), touch, footer);
   root.append(panel.root);
 
   function ready() {
@@ -185,7 +189,7 @@ function create({ viewer, canvas, root, gameData, host }) {
       if (phase !== shown || turn !== shownTurn) {
         shown = phase;
         shownTurn = turn;
-        if (phase) panel.show(phase, turn, ownBox(answer));
+        if (phase) panel.show(phase, { turn, box: ownBox(answer), loading: answer.loading });
         else panel.hide();
       }
       showBox(answer);
@@ -199,8 +203,7 @@ function create({ viewer, canvas, root, gameData, host }) {
   return {
     pointerDown(e) {
       const answer = read();
-      const phase = answer && phaseOf(answer);
-      if (e.button !== LEFT_BUTTON || !phase || phase === Phase.Ready) return false;
+      if (e.button !== LEFT_BUTTON || !answer || !takesClicks(answer)) return false;
       down = canvasPoint(canvas, e);
       return true;
     },
