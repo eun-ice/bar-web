@@ -57,6 +57,14 @@ export function lookupSource(base, cacheDir, fetchFn = fetch) {
   };
 }
 
+// The bytes [from, to) of a file on the host.
+export async function fetchPart(url, from, to, fetchFn = fetch) {
+  const answer = await fetchFn(url, { headers: { range: `bytes=${from}-${to - 1}` } });
+  const bytes = answer.status === 206 ? new Uint8Array(await answer.arrayBuffer()) : null;
+  if (bytes?.length !== to - from) throw new Error(`${url}: no part ${from}-${to} of it`);
+  return bytes;
+}
+
 // base: the layout's root URL path ("/content"); cacheDir mirrors that layout in OPFS.
 export function httpSource(base, cacheDir, syncOptions = {}) {
   const stats = { ...NO_DOWNLOADS };
@@ -65,6 +73,7 @@ export function httpSource(base, cacheDir, syncOptions = {}) {
     stats: () => ({ ...stats }),
     stored: () => storedPaths(cacheDir),
     missing: (entries) => missingOf(base, cacheDir, entries, syncOptions.fetchFn),
+    part: (entry, from, to) => fetchPart(entryUrl(base, entry), from, to, syncOptions.fetchFn),
     async files(entries) {
       const downloads = entries.map((e) => ({ ...e, url: entryUrl(base, e) }));
       const download = await syncFiles(cacheDir, downloads, syncOptions);

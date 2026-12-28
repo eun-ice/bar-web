@@ -2,6 +2,8 @@
 // (engine: CArchiveScanner::GetArchiveChecksum). Entries are keyed by name, directory and
 // mtime; the mtime is fixed because a mounted file gets the mount's time, new every visit.
 
+import { mapArchive } from "../data/replay-info.mjs";
+
 export const CACHE_PATH = "/write/cache/ArchiveCache22.lua";
 const INTERNAL_VERSION = 22;
 export const ARCHIVE_MTIME = 1_000_000_000; // seconds; any fixed value, the page sets it on the files
@@ -33,13 +35,28 @@ export const STAND_IN_CHECKSUM = "5a".repeat(64);
 
 // The archive data is the game's own modinfo.lua text, run when the engine reads the cache:
 // the same table the engine takes from modinfo.lua when it scans a package itself.
-export function packageCache({ sdpName, modinfo }) {
-  const body = [
-    `\t\t\tname = "${sdpName}",`,
+// `map`: {fileName, checksum, archivedata} of a map whose entry is known (data/pinned-map.mjs), or
+// null: the engine then reads the whole archive for its own.
+export function packageCache({ sdpName, modinfo, map = null }) {
+  const game = entryBody({
+    name: sdpName,
+    checksum: STAND_IN_CHECKSUM,
+    archivedata: `(function()\n${modinfo.trimEnd()}\nend)()`,
+  });
+  return renderCache([
+    { body: game, path: "/write/packages/" },
+    ...(map ? [{ body: mapBody(map), path: "/write/maps/" }] : []),
+  ]);
+}
+
+const mapBody = ({ fileName, checksum, archivedata }) =>
+  entryBody({ name: mapArchive(fileName), checksum, archivedata });
+
+const entryBody = ({ name, checksum, archivedata }) =>
+  [
+    `\t\t\tname = "${name}",`,
     '\t\t\tpath = "",',
     '\t\t\tmodified = "",',
-    `\t\t\tchecksum = "${STAND_IN_CHECKSUM}",`,
-    `\t\t\tarchivedata = (function()\n${modinfo.trimEnd()}\nend)(),\n`,
+    `\t\t\tchecksum = "${checksum}",`,
+    `\t\t\tarchivedata = ${archivedata},\n`,
   ].join("\n");
-  return renderCache([{ body, path: "/write/packages/" }]);
-}

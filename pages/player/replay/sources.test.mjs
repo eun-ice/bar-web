@@ -6,6 +6,7 @@ import {
   addStats,
   directoryAt,
   entryUrl,
+  fetchPart,
   fileListSource,
   folderSource,
   lookupSource,
@@ -84,4 +85,16 @@ test("a lookup source says what is not stored yet, with the sizes expected", asy
   const { entries, ...sums } = missing;
   assert.deepEqual(sums, { files: 2, bytes: 350, estimated: true, storedFiles: 1 });
   assert.equal(entries.length, 2);
+});
+
+test("a part of a file is asked for by its range, and an answer with other bytes is refused", async () => {
+  const host =
+    (status) =>
+    async (_url, { headers }) => {
+      const [from, last] = headers.range.slice("bytes=".length).split("-").map(Number);
+      return new Response("abcdefgh".slice(from, last + 1), { status });
+    };
+  assert.deepEqual(await fetchPart("/m", 2, 5, host(206)), new TextEncoder().encode("cde"));
+  await assert.rejects(fetchPart("/m", 2, 5, host(200)), /no part 2-5/);
+  await assert.rejects(fetchPart("/m", 6, 12, host(206)), /no part 6-12/);
 });

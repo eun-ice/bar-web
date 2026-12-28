@@ -153,7 +153,7 @@ async function drawGame(page, reader, engine, run, allyTeam) {
   viewer.enableIcons(iconAssets(reads.read));
   enableDecals(viewer, reads.read, { bc: true });
   const metal = createMapMetal();
-  loadMapTexture(viewer, { bc: true, metal }).catch((e) =>
+  loadMapTexture(viewer, { bc: true, metal, stored: run.mapStored }).catch((e) =>
     console.warn(`[skirmish] map texture: ${e}`),
   );
   return { viewer, setQuality, read: reads.read, mapMetal: metal.promise, device };

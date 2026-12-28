@@ -27,7 +27,12 @@ export function groundFailure(error, warn = console.warn) {
 
 // Returns what it did, and the minimap's levels (kept out of the result). A failed ground is
 // tried again later (ground-retry.mjs); `step(name)` hears each step (after-end.mjs setupStep).
-export async function loadMapTexture(viewer, { bc, ground = true, metal = null, step = () => {} }) {
+// `stored` resolves once the map's whole archive is there: the engine reads the ground for us, and would
+// stand still until then.
+export async function loadMapTexture(
+  viewer,
+  { bc, ground = true, metal = null, stored = null, step = () => {} },
+) {
   const started = performance.now();
   const path = viewer.map.fileName;
   step("map: file");
@@ -39,7 +44,10 @@ export async function loadMapTexture(viewer, { bc, ground = true, metal = null, 
   showMapColours(viewer, smf.minimap, bc);
   const read = (p) => viewer.findAsset(p);
   const groundOptions = { bc: useBc, maxSize: viewer.maxTextureSize, step };
-  const loaded = () => loadGround(viewer, smf, read, groundOptions).catch((e) => groundFailure(e));
+  const loaded = async () => {
+    await stored;
+    return loadGround(viewer, smf, read, groundOptions).catch((e) => groundFailure(e));
+  };
   const result = { ground: ground ? await loaded() : { skipped: "ground=0" } };
   retryWhileFailing(
     () => result.ground,

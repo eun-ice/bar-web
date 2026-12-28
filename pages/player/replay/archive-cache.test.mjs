@@ -17,3 +17,11 @@ test("a package cache carries the game's own modinfo as its archive data", () =>
 test("a package cache counts its one archive", () => {
   assert.match(cache, /archives = \{ {2}-- count = 1\n/);
 });
+
+test("a map whose entry is known is in the cache beside the game, with its own checksum", () => {
+  const map = { fileName: "Some_Map", checksum: "ab12", archivedata: '{ name = "Some Map" }' };
+  const both = packageCache({ sdpName: "g.sdp", modinfo: "return {}", map });
+  assert.match(both, /archives = \{ {2}-- count = 2\n/);
+  assert.match(both, /name = "some_map\.sd7",\n\t\t\tpath = "\/write\/maps\/",/);
+  assert.match(both, /checksum = "ab12",\n\t\t\tarchivedata = \{ name = "Some Map" \},/);
+});

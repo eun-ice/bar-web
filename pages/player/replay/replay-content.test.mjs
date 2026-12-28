@@ -9,8 +9,11 @@ import {
 } from "../../../tests/fixtures/player/replay-files.mjs";
 import { BUNDLE_FORMAT, bundleListPath, PACKS_FORMAT, packListPath } from "../data/bundles.mjs";
 import { poolContent } from "../data/gzip.mjs";
+import { knownPackage, PINNED_GAME } from "../data/pinned-game.mjs";
+import { pinnedMap } from "../data/pinned-map.mjs";
 import { parseSdp, poolPath, VERSIONS_PATH } from "../data/rapid.mjs";
 import { mapArchive } from "../data/replay-info.mjs";
+import { FIXED_SETUP } from "../skirmish/setup.mjs";
 import { expectedBytes } from "./opfs-cache.mjs";
 import {
   contentToDownload,
@@ -409,4 +412,55 @@ test("a visitor who has the files of the old bundles downloads no pack", async (
     packPaths(fetched).filter((path) => !stored.includes(path)),
     [MAP],
   );
+});
+
+// --- the first setup, of which more is known ---
+
+const PINNED = { game: PINNED_GAME, map: FIXED_SETUP.map };
+const PINNED_MAP = "maps/pinewood_derby_v1.sd7";
+const noParts = async () => {
+  throw new Error("no ranges here");
+};
+
+// A data host with the pinned game's package but no list of versions, and the map's archive.
+function pinnedHost({ part = async (_, from) => new Uint8Array([from & 255]), stored = [] } = {}) {
+  const folder = barFolder();
+  const pinned = {
+    [`packages/${knownPackage(PINNED_GAME)}.sdp`]: folder[`packages/${PACKAGE}.sdp`],
+    [POOL_A]: folder[POOL_A],
+    [PINNED_MAP]: "MAP",
+  };
+  const source = folderSource(directoryHandle(pinned));
+  return { ...source, kind: "http", part, stored: async () => new Set(stored) };
+}
+
+test("the pinned game starts without the list of all versions", async () => {
+  const content = await gameContent(pinnedHost(), PINNED, { lazy: true });
+  assert.equal(content.game.package, knownPackage(PINNED_GAME));
+});
+
+test("of the pinned map only the parts read first come ahead, the whole while the engine loads", async () => {
+  const content = await gameContent(pinnedHost(), PINNED, { lazy: true });
+  const { size, parts } = pinnedMap(PINNED.map);
+  assert.deepEqual(
+    content.lazyMap.parts.map(({ from }) => from),
+    parts.map(([from]) => from),
+  );
+  assert.deepEqual([content.background[0].path, content.background[0].size], [PINNED_MAP, size]);
+  assert.ok(content.blobs.every(({ name }) => name !== PINNED_MAP));
+  assert.match(content.cache, /name = "pinewood_derby_v1\.sd7"/);
+});
+
+test("a host that gives no parts leaves the engine to wait for the whole map", async () => {
+  const content = await gameContent(pinnedHost({ part: noParts }), PINNED, { lazy: true });
+  assert.deepEqual(content.lazyMap.parts, []);
+  assert.equal(content.background[0].path, PINNED_MAP);
+});
+
+test("the pinned map is read from the store when it is there", async () => {
+  const host = pinnedHost({ part: noParts, stored: [PINNED_MAP] });
+  const content = await gameContent(host, PINNED, { lazy: true });
+  assert.equal(content.lazyMap, null);
+  assert.ok(content.blobs.some(({ name }) => name === PINNED_MAP));
+  assert.equal(content.knownMap, true);
 });

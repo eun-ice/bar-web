@@ -11,6 +11,8 @@ import {
 } from "../data/bundles.mjs";
 import { expectedFromDemo } from "../data/demo.mjs";
 import { gunzip, poolContent } from "../data/gzip.mjs";
+import { knownPackage } from "../data/pinned-game.mjs";
+import { pinnedMap } from "../data/pinned-map.mjs";
 import {
   packageOf,
   packagePath,
@@ -101,19 +103,23 @@ async function readExpected(source, info) {
   return { entry, file, expected };
 }
 
-async function readPackage(source, gameVersion) {
-  const versionsEntry = { path: VERSIONS_PATH };
-  const versions = await one(source, versionsEntry);
+// The package's md5 by the list of all versions, and the list as it is read.
+async function listedPackage(source, gameVersion) {
+  const entry = { path: VERSIONS_PATH };
+  const versions = await one(source, entry);
   const md5 = packageOf(new TextDecoder().decode(await gunzip(versions)), gameVersion);
+  return { md5, read: [[entry, versions]] };
+}
+
+async function readPackage(source, gameVersion) {
+  const known = source.kind === "http" ? knownPackage(gameVersion) : null;
+  const { md5, read } = known ? { md5: known, read: [] } : await listedPackage(source, gameVersion);
   const sdpEntry = { path: packagePath(md5), stamp: md5 };
   const sdp = await one(source, sdpEntry);
   return {
     md5,
     sdpFiles: parseSdp(await gunzip(sdp)),
-    read: [
-      [versionsEntry, versions],
-      [sdpEntry, sdp],
-    ],
+    read: [...read, [sdpEntry, sdp]], // the package last
   };
 }
 
@@ -121,8 +127,9 @@ async function readPackage(source, gameVersion) {
 // (start-packs.mjs).
 async function engineRead(read, models) {
   if (!models) return read;
-  const [versions, [entry, sdp]] = read;
-  return [versions, [entry, new Blob([withFilesReplaced(await gunzip(sdp), models)])]];
+  const [entry, sdp] = read.at(-1);
+  const own = new Blob([withFilesReplaced(await gunzip(sdp), models)]);
+  return [...read.slice(0, -1), [entry, own]];
 }
 
 // WORKERFS names are relative to the mount point (a leading "/" adds an empty directory).
@@ -185,12 +192,12 @@ async function withBundles(source, md5, plan, groups) {
 }
 
 // The engine's archive cache for the game package (archive-cache.mjs packageCache).
-export async function gameCache(md5, sdpFiles, fileAt) {
+export async function gameCache(md5, sdpFiles, fileAt, map = null) {
   const modinfo = sdpFiles.find((f) => f.name.toLowerCase() === MODINFO);
   const file = modinfo && fileAt(poolPath(modinfo.md5));
   if (!file) throw new Error(`the game's ${MODINFO} is not loaded`);
   const text = new TextDecoder().decode(await poolContent(file));
-  return packageCache({ sdpName: `${md5}.sdp`, modinfo: text });
+  return packageCache({ sdpName: `${md5}.sdp`, modinfo: text, map });
 }
 
 async function gamePlan(source, setup, lazy, { wholeModels = false } = {}) {
@@ -254,10 +261,28 @@ export async function gameContent(source, setup, { lazy = false, onPlan } = {}) 
   }
 }
 
+// The map as a start needs it: `known` what is known of it before it is there (data/pinned-map.mjs), or
+// null; `entry`; and `later`, whether a known map not stored yet comes while the engine loads, all but
+// the parts that a game reads until the map shows.
+async function plannedMap(source, map, lazy) {
+  const known = lazy && source.kind === "http" ? pinnedMap(map) : null;
+  const entry = { ...mapEntry({ map }), ...(known ? { size: known.size } : {}) };
+  const later = known !== null && !(await source.stored()).has(entry.path);
+  return { known, entry, later };
+}
+
+// The parts of the map that are read until it shows. A host may give none: the engine then waits for
+// the whole archive.
+const mapParts = (source, { known, entry }) =>
+  Promise.all(
+    known.parts.map(async ([from, to]) => ({ from, bytes: await source.part(entry, from, to) })),
+  ).catch(() => []);
+
 async function plannedContent(source, setup, plan, { lazy, onPlan }) {
-  const { map } = setup;
-  const { game, packageEntries, ahead: wanted, bundles, background, later = [] } = plan;
-  const { bytes, map: sizedMap } = await sizeOf(source, plan, mapEntry(setup));
+  const { game, packageEntries, ahead: wanted, bundles, later = [] } = plan;
+  const map = await plannedMap(source, setup.map, lazy);
+  const { bytes, map: sizedMap } = await sizeOf(source, plan, map.entry);
+  const background = map.later ? [sizedMap, ...plan.background] : plan.background;
   await onPlan?.(
     loadPlan({
       lazy,
@@ -267,13 +292,16 @@ async function plannedContent(source, setup, plan, { lazy, onPlan }) {
       backgroundBytes: background.reduce((sum, e) => sum + expectedBytes(e), 0),
     }),
   );
-  const rest = [...wanted, sizedMap];
-  if (bundles.length > 0) await source.files([...bundles, sizedMap]);
+  const parts = map.later ? mapParts(source, map) : null; // beside the bundles
+  const maps = map.later ? [] : [sizedMap];
+  const rest = [...wanted, ...maps];
+  if (bundles.length > 0) await source.files([...bundles, ...maps]);
   const files = await source.files(markCounted(rest, bundles));
-  const read = [...game.read, ...rest.map((e, i) => [e, files[i]])];
-  const byPath = new Map(read.map(([entry, file]) => [entry.path, file]));
+  const brought = rest.map((e, i) => [e, files[i]]);
+  const byPath = new Map(brought.map(([entry, file]) => [entry.path, file]));
+  const fileAt = (path) => byPath.get(path);
   return {
-    blobs: [...(await engineRead(game.read, plan.engineModels)), ...read.slice(2)].map(blob),
+    blobs: [...(await engineRead(game.read, plan.engineModels)), ...brought].map(blob),
     game: {
       package: game.md5,
       files: game.sdpFiles.length,
@@ -282,8 +310,10 @@ async function plannedContent(source, setup, plan, { lazy, onPlan }) {
     },
     sdpFiles: game.sdpFiles,
     packageEntries,
-    mapFile: mapArchive(map.fileName),
-    cache: await gameCache(game.md5, game.sdpFiles, (path) => byPath.get(path)),
+    mapFile: mapArchive(setup.map.fileName),
+    knownMap: map.known !== null,
+    lazyMap: map.later ? { entry: sizedMap, parts: await parts } : null,
+    cache: await gameCache(game.md5, game.sdpFiles, fileAt, map.known),
     background,
     later,
     copies: copyEntries(game.sdpFiles, plan.smaller),

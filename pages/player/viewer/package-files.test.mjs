@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { gzip, sdpBytes } from "../../../tests/fixtures/player/replay-files.mjs";
+import { knownPackage, PINNED_GAME } from "../data/pinned-game.mjs";
 import { gameFiles, gamePackage, packageInStores } from "./package-files.mjs";
 
 const GAME = "Beyond All Reason test-1-abc";
@@ -64,4 +65,13 @@ test("a store that cannot be read is passed by", async () => {
 
 test("no store with the game gives the last refusal", async () => {
   await assert.rejects(packageInStores(["/c"], "another game", content()), /no rapid package/);
+});
+
+test("the pinned game's package is found without the list of all versions", async () => {
+  const sdp = gzip(sdpBytes([{ name: "a.lua", md5: "0".repeat(32) }]));
+  const fetchFn = async (url) => {
+    const there = url === `/c/packages/${knownPackage(PINNED_GAME)}.sdp`;
+    return { ok: there, status: there ? 200 : 404, blob: async () => sdp };
+  };
+  assert.deepEqual((await gamePackage("/c", PINNED_GAME, fetchFn)).names, ["a.lua"]);
 });

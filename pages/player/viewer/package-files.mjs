@@ -2,6 +2,7 @@
 // packages/, pool/), to draw a dumped frame with the game's own models without an engine (conformance suite).
 
 import { gunzip } from "../data/gzip.mjs";
+import { knownPackage } from "../data/pinned-game.mjs";
 import { packageOf, packagePath, parseSdp, poolPath, VERSIONS_PATH } from "../data/rapid.mjs";
 
 async function download(fetchFn, url) {
@@ -10,10 +11,14 @@ async function download(fetchFn, url) {
   return response.blob();
 }
 
+async function listedPackage(base, gameName, fetchFn) {
+  const versions = await gunzip(await download(fetchFn, `${base}/${VERSIONS_PATH}`));
+  return packageOf(new TextDecoder().decode(versions), gameName);
+}
+
 // `names`: the files' paths; read(path) gives bytes (any case, as the engine's file system takes it) or null.
 export async function gamePackage(base, gameName, fetchFn = fetch) {
-  const versions = await gunzip(await download(fetchFn, `${base}/${VERSIONS_PATH}`));
-  const game = packageOf(new TextDecoder().decode(versions), gameName);
+  const game = knownPackage(gameName) ?? (await listedPackage(base, gameName, fetchFn));
   const sdp = parseSdp(await gunzip(await download(fetchFn, `${base}/${packagePath(game)}`)));
   const byName = new Map(sdp.map((file) => [file.name.toLowerCase(), file.md5]));
   const read = async (path) => {

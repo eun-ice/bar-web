@@ -18,7 +18,7 @@
 //   warm           true: only download what such a run would, answer {done: {warmed}}
 // Messages to the page: {phase}, {log: [lines]}, {progress}, {line: "lost" | "back"} (line.mjs),
 // {done: result}, {error, step, file, reason} (load-error.mjs), {news: port}, on which the
-// helper tells its downloads, and {engine: {memory, renderInterface, gameFiles}} once the engine
+// helper tells its downloads, {mapStored: true} once the map's whole archive is there, and {engine: {memory, renderInterface, gameFiles}} once the engine
 // runs.
 
 import { checkSplat } from "../../../engine/wasm/node/splat-check.mjs";
@@ -51,6 +51,7 @@ import { fallbackSummary, installFallback } from "./fallback.mjs";
 import { fileIndex } from "./game-files.mjs";
 import { previewEntries } from "./game-previews.mjs";
 import { helperSummary } from "./helper-summary.mjs";
+import { lazyFile } from "./lazy-file.mjs";
 import { createLine } from "./line.mjs";
 import { LoadError } from "./load-error.mjs";
 import { luaUIReplacement } from "./luaui-mode.mjs";
@@ -296,7 +297,14 @@ async function broughtInputs(manifest, sourceSpec, { dir, content: contentDir },
     demoFile: content.demoFile,
     sdpFiles: content.sdpFiles,
     cache: content.cache,
-    archives: [packageArchive(content.game.package)],
+    archives: [
+      packageArchive(content.game.package),
+      ...(content.knownMap ? [`${CONTENT_MOUNT}/maps/${content.mapFile}`] : []),
+    ],
+    lazyMap: content.lazyMap && {
+      ...content.lazyMap,
+      entry: { ...content.lazyMap.entry, url: entryUrl(sourceSpec.base, content.lazyMap.entry) },
+    },
     fallback,
     gameFiles: fallback && gameFiles(),
     // after the program, and the files that the engine waits for
@@ -433,7 +441,15 @@ const helperFailure = (message) =>
 
 // The helper (fallback-worker.mjs) serves the background files, the engine's blocking lookups
 // and the page's game-files reads (game-files.mjs). stop() resolves null if it does not answer in time.
-async function startFallbackHelper(limits, { background, later }, gameFiles, source, known) {
+// onStored(path) hears of each file that is stored from then on.
+async function startFallbackHelper(
+  limits,
+  { background, later },
+  gameFiles,
+  onStored,
+  source,
+  known,
+) {
   const shared = createShared();
   const { port1, port2 } = new MessageChannel();
   const news = new MessageChannel();
@@ -447,10 +463,16 @@ async function startFallbackHelper(limits, { background, later }, gameFiles, sou
     stopped = resolve;
   });
   const stored = new Map(); // path -> the File the helper holds (fallback.mjs reads it in place)
+  const keep = (files) => {
+    for (const { path, file } of files) {
+      stored.set(path, file);
+      onStored(path);
+    }
+  };
   const ready = new Promise((resolve, reject) => {
     helper.onerror = ({ message }) => reject(helperFailure(message)); // nothing once it is ready
     helper.onmessage = ({ data }) => {
-      if (data.stored) for (const { path, file } of data.stored) stored.set(path, file);
+      if (data.stored) keep(data.stored);
       else if (data.ready) resolve();
       else if (data.stopped) stopped(data.stopped);
       else if (data.note) note(data.note);
@@ -502,6 +524,23 @@ function waitingNoted(call) {
       postMessage({ waitingFor: null });
     }
   };
+}
+
+// The page may read all of the map without holding up the engine.
+const mapStored = () => postMessage({ mapStored: true });
+
+// The map's archive, mounted before all of it is there (replay-content.mjs mapParts).
+function lazyMapBlob({ entry, parts }, helper) {
+  const fetched = () => {
+    try {
+      return new Blob([waitingNoted(helper.call)(entry)]);
+    } catch (error) {
+      failFetch(error, entry);
+      throw error;
+    }
+  };
+  const whole = () => helper.stored(entry) ?? fetched();
+  return { name: entry.path, data: lazyFile(entry.size, parts, whole) };
 }
 
 function failFetch(error, entry) {
@@ -675,11 +714,14 @@ async function run(request) {
           later: inputs.later ?? [],
         },
         inputs.gameFiles,
+        (path) => path === inputs.lazyMap?.entry.path && mapStored(),
         request.source,
         [...inputs.fallback.values()].filter((e) => isFetched(e.name)),
       )
     : null;
   mark("helper");
+  if (inputs.lazyMap) files.mounts[CONTENT_MOUNT].push(lazyMapBlob(inputs.lazyMap, helper));
+  if (!inputs.lazyMap || helper.stored(inputs.lazyMap.entry)) mapStored();
   const blockCache = manifest.blockCache ? createBlockCache(manifest.blockCache) : null;
   const engine = startEngine(createEngine, {
     wasm: manifest.wasm,

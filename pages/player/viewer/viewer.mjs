@@ -96,6 +96,10 @@ export function watchWorker(worker, run) {
   const done = new Promise((resolve) => {
     finished = resolve;
   });
+  let mapStored;
+  run.mapStored = new Promise((resolve) => {
+    mapStored = resolve;
+  });
   worker.onmessage = ({ data }) => {
     if (data.log) run.log.push(...data.log);
     if (data.log) run.onLog?.(data.log);
@@ -106,6 +110,7 @@ export function watchWorker(worker, run) {
     if (data.progress?.desync !== undefined) run.desynced(data.progress.desync);
     if (data.phase) run.phases.push({ phase: data.phase, atMs: pageMs(data.at) });
     if (data.mark) run.phases.push({ phase: data.mark, atMs: pageMs(data.at) });
+    if (data.mapStored) mapStored();
     if (data.barConfig) run.barConfig?.(data.barConfig);
     if (data.waitingFor !== undefined) run.engineWatch?.waitingFor(data.waitingFor);
     if (data.gameSocketClosed) run.live?.socketClosed();
@@ -339,6 +344,7 @@ async function drawAndMeasure(run, page, reader, options, info, engine, harness)
   const { levels, ...texture } = await loadMapTexture(viewer, {
     ...options,
     metal: run.mapMetal,
+    stored: run.mapStored,
     step,
   }).catch((e) => ({
     error: `${e}`,
