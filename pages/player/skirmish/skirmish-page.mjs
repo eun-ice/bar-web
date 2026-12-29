@@ -116,10 +116,10 @@ function checkDevice(arch) {
 const archSetup = (setup, arch) =>
   arch === WASM32 ? { ...setup, maxUnits: WASM32_MAX_UNITS } : setup;
 
-async function checkEngine({ manifest, light, source, setup }) {
+async function checkEngine({ manifest, light, ...request }) {
   if (!(await engineThere(manifest))) throw new PageProblem("engineOff");
   // a phone is told the download size first
-  const content = source.kind === "http" && setup ? { source, setup } : undefined;
+  const content = request.source.kind === "http" && request.setup ? request : undefined;
   await askDownload(manifest, "game", { content, light });
 }
 
@@ -271,7 +271,9 @@ async function playGame(options) {
   const setup = hosted ? archSetup(hosted.setup, arch) : chosen?.setup;
   const withBarb = net ? net.ai === "BARb" : needsBarb(setup);
   const engine = gameEngine({ barb, barbManifest, manifest, withBarb });
-  await checkEngine({ manifest: engine, light, source, setup });
+  const hostRoom = hosted?.socket;
+  const request = { source, setup, arch, hostRoom, ...startRequest(options) };
+  await checkEngine({ manifest: engine, light, ...request });
   const record = recordFor({ chosen, hosted, net }, options);
   const game = {
     setup,
@@ -281,7 +283,7 @@ async function playGame(options) {
     home,
     arch,
     thumbs,
-    hostRoom: hosted?.socket,
+    hostRoom,
     backToRoom: hosted?.back,
     onBegun: hosted?.gameBegun,
     wayOut: wayOut(params),

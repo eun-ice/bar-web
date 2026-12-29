@@ -4,6 +4,7 @@ import {
   ACCEPTED_KEY,
   accepted,
   approximate,
+  bytesSoon,
   bytesToDownload,
   noticeCard,
   noticeText,
@@ -49,6 +50,13 @@ test("a typical amount is told as typical, and roughly", () => {
 test("what is nearly stored is not worth a question", () => {
   assert.ok(bytesToDownload({ engine: 0, content: 8 * MIB }) < SKIP_BELOW_BYTES);
   assert.ok(bytesToDownload(LACKING) > SKIP_BELOW_BYTES);
+});
+
+test("a size that is told late counts as none", async () => {
+  const never = new Promise(() => {});
+  const passed = async () => {};
+  assert.equal(await bytesSoon(Promise.resolve(13), () => never), 13);
+  assert.equal(await bytesSoon(never, passed), 0);
 });
 
 test("the card goes on or to the recorded replays, which a site without a home leaves out", () => {

@@ -39,21 +39,23 @@ import { WASM32, WASM64 } from "../../ui/engine-support.mjs";
 import { configWatcher } from "../barui/config-watch.mjs";
 import { startScript } from "../data/demo.mjs";
 import { gunzip } from "../data/gzip.mjs";
-import { pinnedMap } from "../data/pinned-map.mjs";
 import { parseSdp } from "../data/rapid.mjs";
 import { censusOf, installCensus } from "../memory/census.mjs";
 import { HOST_PORT, startScriptOf } from "../skirmish/setup.mjs";
 import { NOTHING_FOUND, snapshotAhead } from "../snapshot/ahead.mjs";
-import { bringSnapshot, describeRun, snapshotFor } from "../snapshot/find.mjs";
+import { bringSnapshot } from "../snapshot/find.mjs";
+import {
+  argumentsOf,
+  describeSetup,
+  findSnapshotOf,
+  mayHaveSnapshot,
+  settingsOf,
+} from "../snapshot/game-start.mjs";
 import { partsOf, sizeByPieces } from "../snapshot/pieces.mjs";
 import { gameGoesOn, resumeFrom, snapshotConfig } from "../snapshot/resume.mjs";
 import { bakedSetup, commanderToTell } from "../snapshot/side.mjs";
 import { gameLoaded, planSnapshot, takeSnapshot } from "../snapshot/take.mjs";
-import {
-  networkClientSettings,
-  spectatedGame,
-  websocketConfig,
-} from "../spectate/worker/network-client.mjs";
+import { spectatedGame, websocketConfig } from "../spectate/worker/network-client.mjs";
 import { boundSocket, hostRoom } from "../spectate/worker/room-host.mjs";
 import { ARCHIVE_MTIME } from "./archive-cache.mjs";
 import { backgroundMode, backgroundPlan } from "./background-plan.mjs";
@@ -114,7 +116,7 @@ import { missingBytes, withRoom } from "./storage-room.mjs";
 import { storeFetch } from "./store-fetch.mjs";
 import { expectedUntil, LiveSync, simSummary, verify } from "./sync-check.mjs";
 import { MODELS_BATCH } from "./warm-up.mjs";
-import { poolThreads, workerSettings } from "./workers.mjs";
+import { poolThreads } from "./workers.mjs";
 
 const PACKAGE_FILE = /^packages\/([0-9a-f]{32})\.sdp$/;
 const LOG_FLUSH_MS = 250;
@@ -761,7 +763,7 @@ async function startAhead(request, signals) {
   tellCompiled(manifest);
   const load = remembered(() => inputsAhead(manifest, request, signals));
   const bring = async (options) =>
-    mayHaveSnapshot(request) ? snapshotStart(manifest, request, options) : NOTHING_FOUND;
+    mayTakeSnapshot(request) ? snapshotStart(manifest, request, options) : NOTHING_FOUND;
   const others = { came: line.bytes, program: programUnderWay(manifest) };
   const snapshot = snapshotAhead(bring, signals.choice, { others, tell: tellRest });
   const loadUnlessFound = async ({ snapshot: found }) => {
@@ -809,18 +811,12 @@ async function freshStart(manifest, request) {
 const snapshotThere = ({ setup }) =>
   Boolean(setup && contentAhead?.brought(setup)?.snapshot.whole());
 
-// Only a game on the first map has one (data/pinned-map.mjs).
-const mayHaveSnapshot = ({ setup, source, snapshots, hostRoom, ...request }) =>
-  Boolean(setup && pinnedMap(setup.map)) &&
-  source.kind === "http" &&
-  snapshots !== false &&
-  !hostRoom &&
-  mayRunAhead(request);
+const mayTakeSnapshot = (request) => mayHaveSnapshot(request) && mayRunAhead(request);
 
 // What was brought ahead, or a snapshot from now on, else what the run brings itself.
 function startOf(manifest, request) {
   const fresh = () => freshStart(manifest, request);
-  if (request.snapshots === "ahead" && mayHaveSnapshot(request)) contentAhead ??= aheadOf(request);
+  if (request.snapshots === "ahead" && mayTakeSnapshot(request)) contentAhead ??= aheadOf(request);
   return contentAhead ? startFromAhead(request).catch(fresh) : fresh();
 }
 
@@ -840,41 +836,6 @@ async function luaUIOf(request, settings, fromSnapshot) {
     })),
   );
   return { entry: luaUI?.entry, texts: { luaUIHandler: luaUI?.handler, luaUIFiles: files } };
-}
-
-function settingsOf(manifest, { interfaceSettings, defaultSettings, spectate, workers }) {
-  return {
-    ...engineFs.runSettings({ ...interfaceSettings, ...defaultSettings }, manifest.settings),
-    ...(spectate ? networkClientSettings() : {}),
-    ...workerSettings({
-      requested: workers,
-      manifestSettings: manifest.settings,
-      cores: navigator.hardwareConcurrency,
-    }),
-  };
-}
-
-const argumentsOf = (manifest, { spectate, hostRoom: hosting }) =>
-  engineFs.engineArguments(manifest.dataDir, { onlyLocal: !spectate && !hosting });
-
-// (snapshot/description.mjs) Without LuaUI and its settings: it is loaded where the game goes on.
-function describeSetup(manifest, request) {
-  const files = engineFs.runFiles({ script: startScriptOf(bakedSetup(request.setup)) });
-  return describeRun({
-    enginePackage: manifest.id,
-    arch: manifest.arch,
-    args: argumentsOf(manifest, request),
-    settings: engineFs.runSettings(request.defaultSettings, manifest.settings),
-    files: files.filter((file) => !engineFs.isLuaUIFile(file)),
-  });
-}
-
-async function findSnapshotOf(manifest, request) {
-  const { setup, source, snapshots, takeSnapshot: taking, hostRoom: hosting } = request;
-  if (!setup || snapshots === false || taking || hosting || source.kind !== "http") return null;
-  const contentBase = new URL(source.base, location.href).href;
-  const threads = poolThreads(settingsOf(manifest, request));
-  return snapshotFor(await describeSetup(manifest, request), { contentBase, threads });
 }
 
 // (snapshot/ahead.mjs) A start from the data host's snapshot of this game, its files opened.

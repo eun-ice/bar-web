@@ -43,6 +43,13 @@ export const FIRST_VISIT = {
 // missing) and the game's files and map (`contentKnown`: the page knows which, else a typical amount).
 export const bytesToDownload = ({ engine, content }) => engine + content;
 
+export const LATE_MS = 1000;
+
+// The bytes that `asked` tells, or none where it takes longer than LATE_MS from now on: the
+// question waits for no host that does not answer.
+export const bytesSoon = (asked, wait = (ms) => new Promise((done) => setTimeout(done, ms))) =>
+  Promise.race([asked, wait(LATE_MS).then(() => 0)]);
+
 const capitalised = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
 // {total, engine, content} in whole megabytes as told, so that the parts add up: a known size as
