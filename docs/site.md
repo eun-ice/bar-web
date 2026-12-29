@@ -145,7 +145,7 @@ A skirmish of the default setup, started from the setup card, goes on from a sna
 scripts/make-snapshots.sh ENGINE-PACKAGE WORK   # both widths, about 6 minutes, into WORK/site/content/snapshots
 ```
 
-An image names the hash of its contents, which the page works out while they come (`running-hash.mjs`). One that arrived damaged, or is of another format, is not used, and the game loads as before. Each snapshot is tried in a second page before the tool ends. The hosting's `ops snapshots` uploads the folder and `ops undo-snapshots` takes the indexes out. A new game version on the data host needs none: only the pinned version, which the default setup names, has a snapshot.
+An image names the hash of its contents, which the page works out while they come (`running-hash.mjs`). One that arrived damaged, or is of another format, is not used, and the game loads as before. Each snapshot is tried in a second page before the tool ends. `scripts/browser-test.sh --compare-starts ADDRESS` compares the pictures of a skirmish from a snapshot with loaded ones, at the start and after 10 s of play, also as a phone or with settings of the player's own. The hosting's `ops snapshots` uploads the folder and `ops undo-snapshots` takes the indexes out. A new game version on the data host needs none: only the pinned version, which the default setup names, has a snapshot.
 
 ## Content security policy and other headers
 

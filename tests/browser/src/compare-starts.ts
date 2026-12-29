@@ -1,6 +1,7 @@
 // Compares a skirmish that goes on from a snapshot with ones that loaded (docs/site.md): the
 // pictures once the map shows and after 10 s of play. Writes them and the engine's logs to a
-// folder, names the places that differ and fails if there are any.
+// folder and names the places to look at: trees in the wind, the music's title and the AI's name
+// differ by chance, and more loads leave out more of that.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -8,7 +9,6 @@ import { parseArgs } from "node:util";
 import type { Browser, BrowserContextOptions, Page } from "playwright-core";
 import { ACCEPTED_KEY } from "../../../pages/player/viewer/download-notice.mjs";
 import { launchHeadless } from "./browser.ts";
-import { EXIT } from "./config.ts";
 import { differences, type Picture, type Region } from "./picture-difference.ts";
 
 const USAGE = `usage: browser-test.sh --compare-starts [options] <address of the skirmish page>
@@ -155,16 +155,13 @@ async function decoded(page: Page, png: Buffer): Promise<Picture> {
 
 const described = ({ x, y, width, height }: Region) => `${width} × ${height} at ${x}, ${y}`;
 
-async function compare(page: Page, snapshot: Shots, loaded: Shots[]): Promise<number> {
-  let found = 0;
+async function compare(page: Page, snapshot: Shots, loaded: Shots[]): Promise<void> {
   for (const moment of MOMENTS) {
     const others = await Promise.all(loaded.map((shots) => decoded(page, shots[moment])));
     const regions = differences(await decoded(page, snapshot[moment]), others);
     console.log(`${moment}: ${regions.length} places differ`);
     for (const region of regions) console.log(`  ${described(region)}`);
-    found += regions.length;
   }
-  return found;
 }
 
 async function main(): Promise<void> {
@@ -177,8 +174,7 @@ async function main(): Promise<void> {
     const start = (name: string) => runStart(browser, userAgent, chosen, name);
     const loaded: Shots[] = [];
     for (let i = 1; i <= chosen.loads; i++) loaded.push(await start(`load-${i}`));
-    const found = await compare(page, await start("snapshot"), loaded);
-    process.exitCode = found > 0 ? EXIT.fail : EXIT.pass;
+    await compare(page, await start("snapshot"), loaded);
   } finally {
     await close();
   }
