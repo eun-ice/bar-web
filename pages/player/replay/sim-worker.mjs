@@ -26,6 +26,7 @@
 //                  what is under way (content-ahead.mjs). Nothing is told before the run (outbox.mjs).
 //   endAhead       true: no run needs what is on its way so far
 // Messages to the page: {phase}, {log: [lines]}, {progress}, {line: "lost" | "back"} (line.mjs),
+// {silentHost: its name, or null once it answers} (host-watch.mjs),
 // {done: result}, {error, step, file, reason} (load-error.mjs), {news: port}, on which the
 // helper tells its downloads, {mapStored: true} once the map's whole archive is there, and {engine: {memory, renderInterface, gameFiles}} once the engine
 // runs.
@@ -71,6 +72,7 @@ import { fallbackSummary, installFallback } from "./fallback.mjs";
 import { fileIndex } from "./game-files.mjs";
 import { previewEntries } from "./game-previews.mjs";
 import { openHelper } from "./helper.mjs";
+import { createHostWatch } from "./host-watch.mjs";
 import { lazyFile } from "./lazy-file.mjs";
 import { createLine } from "./line.mjs";
 import { luaUIReplacement } from "./luaui-mode.mjs";
@@ -161,6 +163,19 @@ const note = (line) => outbox.post({ note: line });
 
 const line = createLine({ onState: (state) => outbox.post({ line: state }) });
 
+// A site's data comes from a host of its own, that of a content source's `base`.
+const watchHost = remembered(
+  (host) => {
+    if (host === location.host) return (fetchFn) => fetchFn;
+    return createHostWatch((silent) => outbox.post({ silentHost: silent ? host : null }));
+  },
+  { settled: () => Promise.resolve() },
+);
+const watched = ({ base }) => watchHost(new URL(base, location.href).host);
+
+// A fetch of the engine's own files and program, which most sites have on the data's host.
+const engineFetch = (url, options) => watched({ base: url })(fetch)(url, options);
+
 const fetchText = (url) => downloadText(url, { line });
 const fetchJson = async (url) => JSON.parse(await fetchText(url));
 
@@ -186,6 +201,7 @@ async function prepareFiles(
   const report = progressReports(outbox.post, { total: entries.length });
   const { download, openFiles, inPack } = await syncEngineFiles(dir, manifest, entries, {
     line,
+    fetchFn: engineFetch,
     onProgress: (stats) => {
       report(stats);
       onPlanned(stats);
@@ -243,7 +259,7 @@ async function openSource(spec, cacheDir, signal) {
   const post = outbox.of(signal);
   if (spec.kind === "http")
     return httpSource(spec.base, cacheDir, {
-      fetchFn: storeFetch(spec),
+      fetchFn: watched(spec)(storeFetch(spec)),
       partFn: partOnce,
       signal,
       line,
@@ -357,7 +373,7 @@ function tellProgram(plannedBytes, came) {
 // The engine's own files come beside the game's, whose steps the page shows. `programBytes`: what the
 // program takes. The browser's cache keeps it, and most likely has it when the store has the rest.
 function startEngineFiles(manifest) {
-  const asked = programBytesOf(manifest, location.href);
+  const asked = programBytesOf(manifest, location.href, engineFetch);
   let planned;
   const missing = new Promise((resolve) => {
     planned = ({ plannedFiles }) => resolve(plannedFiles);
@@ -698,6 +714,7 @@ async function warm(request) {
 
 const program = (manifest, compiled, plannedBytes = 0) =>
   programLoader(programAddress(manifest, location.href), {
+    fetchFn: engineFetch,
     line,
     request: programRequest(manifest),
     compiled,
@@ -709,7 +726,10 @@ const program = (manifest, compiled, plannedBytes = 0) =>
 // comes into the browser's cache: an import is not tried again.
 const engineScript = remembered((manifest) => downloadBytes(manifest.engine, { line }));
 const compiledProgram = remembered((manifest) =>
-  compileAhead(programAddress(manifest, location.href), { request: programRequest(manifest) }),
+  compileAhead(programAddress(manifest, location.href), {
+    fetchFn: engineFetch,
+    request: programRequest(manifest),
+  }),
 );
 
 function engineAhead(manifest) {
@@ -841,10 +861,11 @@ async function luaUIOf(request, settings, fromSnapshot) {
 
 // (snapshot/ahead.mjs) A start from the data host's snapshot of this game, its files opened.
 async function snapshotStart(manifest, request, { signal, onRead } = {}) {
-  const { snapshot: wanted, others } = await findSnapshotOf(manifest, request);
+  const fetchFn = watched(request.source)(fetch);
+  const { snapshot: wanted, others } = await findSnapshotOf(manifest, request, fetchFn);
   if (!wanted) return others ? lostTo("none-fits") : NOTHING_FOUND;
   const onFailure = (error) => note(`no start from the snapshot: ${errorText(error)}`);
-  const options = { phone: request.phone, line, signal, onRead };
+  const options = { phone: request.phone, line, signal, onRead, fetchFn };
   const [snapshot, inputs] = await Promise.all([
     bringSnapshot(wanted, onFailure, options),
     resumedInputs(manifest, request, signal),

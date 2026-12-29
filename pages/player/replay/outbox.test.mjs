@@ -58,3 +58,11 @@ test("nothing is told of work that was given up", () => {
   post(batch(2, 4));
   assert.deepEqual(sent, [batch(1, 7), { ahead: true }]);
 });
+
+test("held: a data host that is silent as the start is pressed is told then", () => {
+  const { sent, outbox } = outboxWithSent();
+  outbox.hold();
+  outbox.post({ silentHost: "data.example" });
+  outbox.release();
+  assert.deepEqual(sent, [{ silentHost: "data.example" }, { ahead: true }]);
+});

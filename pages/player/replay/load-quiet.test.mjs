@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { listenTo } from "../../usage/track.mjs";
-import { createQuietWatch, LOST_TEXT, QUIET_TEXT } from "./load-quiet.mjs";
+import { createQuietWatch, LOST_TEXT, QUIET_TEXT, silentText } from "./load-quiet.mjs";
 import { createLoading } from "./loading.mjs";
 
 const SECOND = 1000;
@@ -112,4 +112,17 @@ test("time the page did not run does not count", () => {
   assert.equal(watch.quiet(SECOND), false);
   assert.equal(watch.quiet(600 * SECOND), false);
   assert.equal(watch.quiet(601 * SECOND), false);
+});
+
+test("a data host that sends nothing is named until it answers, and not once the engine runs", (t) => {
+  const page = loading(t);
+  page.load.receive({ phase: "download" });
+  page.load.receive({ silentHost: "data.example" });
+  assert.equal(page.quiet(), silentText("data.example"));
+  assert.match(page.quiet(), /data\.example/);
+  page.load.receive({ silentHost: null });
+  assert.equal(page.quiet(), null);
+  page.load.receive({ silentHost: "data.example" });
+  page.load.receive({ phase: "engine" });
+  assert.equal(page.quiet(), null);
 });

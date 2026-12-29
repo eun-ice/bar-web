@@ -41,6 +41,7 @@ import { barbListed, barbManifestOf, gameEngine } from "./barb-engine.mjs";
 import {
   addressChoicesFrom,
   choicesFrom,
+  NO_SCENARIO,
   rememberChoices,
   SCENARIOS,
   setupOf,
@@ -169,7 +170,9 @@ async function chosenSetup(options, { source, arch, barb, thumbs, ahead }) {
   // The same choices give the same setup: what was fetched ahead has the sides that were drawn.
   const drawnFor = remembered(
     async (picked) => {
-      const known = { scenarios: await loading, address };
+      // a data host that does not answer holds up a scenario alone
+      const scenarios = picked.scenario === NO_SCENARIO ? {} : await loading;
+      const known = { scenarios, address };
       return archSetup(setupOf(runnableChoices(picked, barb), Math.random, known), arch);
     },
     { keyOf: JSON.stringify },

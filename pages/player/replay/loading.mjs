@@ -8,7 +8,7 @@
 
 import { noteStep, track } from "../../usage/track.mjs";
 import { enginePhaseOf } from "./engine-phase.mjs";
-import { createQuietWatch, LOST_TEXT, QUIET_TEXT } from "./load-quiet.mjs";
+import { createQuietWatch, LOST_TEXT, QUIET_TEXT, silentText } from "./load-quiet.mjs";
 import { STAGES, stagesOf } from "./load-stages.mjs";
 import { megabytes } from "./megabytes.mjs";
 import { toldFailure } from "./told-failure.mjs";
@@ -79,6 +79,7 @@ export function createModel(start, { steps = STEPS, stages = STAGES } = {}) {
     expected: 0, // bytes of the whole load, once its plan is known
     ahead: undefined, // of them, those that came before the start (outbox.mjs)
     lost: false, // the connection, as the workers' last word has it (line.mjs)
+    silentHost: null, // the data host, while it has sent nothing at all (host-watch.mjs)
     samples: [],
     progress: null,
     notes: [],
@@ -301,6 +302,7 @@ export function receive(model, data, now) {
     model.lost = data.line === "lost";
     lines.push(model.lost ? "no bytes: the connection may be lost" : "bytes come again");
   }
+  if (data.silentHost !== undefined) lines.push(receiveSilence(model, data.silentHost));
   if (data.plan) lines.push(receivePlan(model, data.plan));
   if (data.progress) receiveProgress(model, data.progress, now);
   if (data.ahead) lines.push(receiveAhead(model, now));
@@ -311,6 +313,12 @@ export function receive(model, data, now) {
   }
   if (data.done) model.finished = `done: ${data.done.error ?? "sync ok"}`;
   return lines;
+}
+
+function receiveSilence(model, host) {
+  const line = host ? `nothing from ${host} yet` : `${model.silentHost} answers`;
+  model.silentHost = host;
+  return line;
 }
 
 // Its bytes come on top of what the batches before it planned. A second plan, of a load begun anew,
@@ -378,6 +386,7 @@ export function createLoading({
     if (model.error || model.finished) return null;
     const quiet = watch?.quiet(now);
     if (quiet) tellQuiet(now);
+    if (model.silentHost && !inEngine(model)) return silentText(model.silentHost);
     if (model.lost) return LOST_TEXT;
     return quiet ? QUIET_TEXT : null;
   };

@@ -3,7 +3,8 @@
 // is by then and the step, then {ahead: true}. From there on every message goes at once.
 
 // What a later message of the same kind stands for. null: worth nothing later (notes, marks).
-function kindOf({ phase, line, plan, progress }) {
+function kindOf({ phase, line, silentHost, plan, progress }) {
+  if (silentHost !== undefined) return "host";
   if (phase) return "phase";
   if (line) return "line";
   if (progress) return `batch ${progress.batch}`;

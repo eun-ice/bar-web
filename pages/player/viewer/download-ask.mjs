@@ -8,6 +8,7 @@ import { readSite } from "../../shared/site-config.mjs";
 import { engineDevice } from "../../ui/engine-support.mjs";
 import { clearProblem, showProblem } from "../../ui/problem.mjs";
 import { lackingEngineFiles } from "../replay/engine-files.mjs";
+import { createHostWatch } from "../replay/host-watch.mjs";
 import { openCache, openContent } from "../replay/opfs-cache.mjs";
 import { programBytesOf } from "../replay/program.mjs";
 import { contentToDownload } from "../replay/replay-content.mjs";
@@ -30,17 +31,18 @@ import { startPictures } from "./start-pictures.mjs";
 const sumOf = (entries) => entries.reduce((n, { size }) => n + (size ?? 0), 0);
 
 // The engine's files not stored yet; the program counts when any file is missing (the browser's cache keeps it).
-async function engineMissing(manifest, manifestUrl, dir) {
+async function engineMissing(manifest, manifestUrl, dir, watched) {
   const { kept, missing } = await lackingEngineFiles(dir, manifest);
-  const program = missing.length > 0 ? await programBytesOf(manifest, manifestUrl) : 0;
+  const program =
+    missing.length > 0 ? await programBytesOf(manifest, manifestUrl, watched(fetch)) : 0;
   return { bytes: sumOf(missing) + program, stored: kept.length > 0 };
 }
 
-const contentSource = async (source, dir) =>
-  lookupSource(source.base, await openContent(dir), storeFetch(source));
+const contentSource = async (source, dir, watched = (fetchFn) => fetchFn) =>
+  lookupSource(source.base, await openContent(dir), watched(storeFetch(source)));
 
-async function contentMissing({ setup, ...content }, dir) {
-  const source = await contentSource(content.source, dir);
+async function contentMissing({ setup, ...content }, dir, watched) {
+  const source = await contentSource(content.source, dir, watched);
   const missing = await contentToDownload(source, setup, (game) =>
     startPictures(source, setup, game),
   );
@@ -62,12 +64,12 @@ async function snapshotBytes(manifest, content) {
   return snapshot?.bytes ?? 0;
 }
 
-async function lackOf(manifestUrl, content) {
+async function lackOf(manifestUrl, content, watched) {
   const dir = await openCache(CACHE_NAME);
   const manifest = await (await fetch(manifestUrl)).json();
   const asked = snapshotBytes(manifest, content).catch(() => 0);
-  const engine = await engineMissing(manifest, manifestUrl, dir);
-  const game = await (content ? contentMissing(content, dir) : typicalContent(dir));
+  const engine = await engineMissing(manifest, manifestUrl, dir, watched);
+  const game = await (content ? contentMissing(content, dir, watched) : typicalContent(dir));
   const snapshot = await bytesSoon(asked);
   return {
     engine: engine.bytes,
@@ -75,6 +77,17 @@ async function lackOf(manifestUrl, content) {
     contentKnown: Boolean(content),
     stored: engine.stored || game.stored,
   };
+}
+
+const SILENT_MS = 5000;
+
+// What is told where nothing can be known, also of a data host that does not answer.
+function lackOrGuess(manifestUrl, content) {
+  return new Promise((resolve) => {
+    const guess = () => resolve(FIRST_VISIT);
+    const watched = createHostWatch((silent) => silent && guess(), { silentMs: SILENT_MS });
+    lackOf(manifestUrl, content, watched).then(resolve, guess);
+  });
 }
 
 // Whether this device's owner is asked before a large download, and has not said yes yet.
@@ -87,7 +100,7 @@ export async function askDownload(
   { content, light = false, env = globalThis } = {},
 ) {
   if (!asksFirst(env)) return;
-  const lack = await lackOf(manifestUrl, content).catch(() => FIRST_VISIT);
+  const lack = await lackOrGuess(manifestUrl, content);
   if (bytesToDownload(lack) < SKIP_BELOW_BYTES) return;
   const home = homeAddress(await readSite(env.location.href), env.location.href);
   await new Promise((proceed) => {

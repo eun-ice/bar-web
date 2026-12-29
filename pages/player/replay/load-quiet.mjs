@@ -27,5 +27,9 @@ export function createQuietWatch(start, quietMs = QUIET_MS) {
 // (line.mjs) The files go on where they stopped (parts.mjs).
 export const LOST_TEXT = "The connection is lost. The download goes on by itself when it is back.";
 
+// (host-watch.mjs) The files come from a host of their own, which filters may not know.
+export const silentText = (host) =>
+  `Nothing has come from ${host} yet, where the game's files are. An ad blocker or a network filter may hold it up. Allow it there or try another connection. The start goes on by itself once something comes.`;
+
 export const QUIET_TEXT =
   "Nothing has changed for a minute. A slow connection or an older device can take longer, and the start goes on. If it stays like this, try again.";
