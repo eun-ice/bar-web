@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fakeEnv, fakePlayer, REPLAY } from "./fake-page.mjs";
 import { frameStall, HEARTBEAT_MS, Reporter } from "./reporter.mjs";
-import { noteStep, sampling, track, trackError } from "./track.mjs";
+import { noteCame, noteStep, sampling, track, trackError } from "./track.mjs";
 import { BEACON } from "./web-analytics.mjs";
 
 const URL = "https://site.example/v1/logs";
@@ -436,14 +436,33 @@ test("leaving before the first picture says which step the load was in", async (
   assert.equal(leave.step, "download");
 });
 
+test("leaving before the first picture says how much had come, to a tenth of a megabyte", async (t) => {
+  t.after(() => noteStep(null));
+  const { sent, hide } = skirmishLoading("download");
+  noteCame(3_140_000);
+  hide();
+  assert.equal((await leavesOf(sent))[0].mb, 3.1);
+});
+
+test("a load that a file ended names the file's host alone", async (t) => {
+  t.after(() => noteStep(null));
+  const { sent, reporter } = skirmishLoading("download");
+  reporter.failed(Object.assign(new Error("a.pack: HTTP 404"), { host: "data.example" }));
+  reporter.flush();
+  const events = (await sent()).flatMap((b) => b.events);
+  assert.equal(events.find((e) => e.name === "error").host, "data.example");
+});
+
 test("a skirmish's first picture ends its load: a leave has no step, an error says shown", async (t) => {
   t.after(() => noteStep(null));
   const { sent, reporter, hide } = skirmishLoading("simulate");
+  noteCame(5e6);
   track("skirmish_loaded", { ms: 40_000 });
   reporter.addError({ kind: "rejection" }, new TypeError("bad"));
   hide();
   const events = (await sent()).flatMap((b) => b.events);
-  assert.equal(events.find((e) => e.name === "leave").step, undefined);
+  const { step, mb } = events.find((e) => e.name === "leave");
+  assert.deepEqual([step, mb], [undefined, undefined]);
   assert.equal(events.find((e) => e.name === "error").state, "shown");
 });
 

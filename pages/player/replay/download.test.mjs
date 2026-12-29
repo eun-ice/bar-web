@@ -149,6 +149,7 @@ test("a missing file fails at once, by name", async () => {
   const { outcome, asked } = await download([answer("", { status: 404 })]);
   assert.equal(asked.length, 1);
   assert.deepEqual([outcome.file, outcome.reason], ["p/file", "missing"]);
+  assert.equal(outcome.host, "data");
   assert.match(outcome.message, /HTTP 404 \(waiting for the response; 1 attempt\)/);
 });
 

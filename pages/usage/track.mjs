@@ -66,6 +66,16 @@ export function listenToSteps(next) {
 
 export const stepNow = () => step;
 
+// The bytes that a load has downloaded so far (player/replay/loading.mjs).
+let came = null;
+
+export function noteCame(bytes) {
+  came = bytes;
+}
+
+// To a tenth, or undefined where no load tells it.
+export const megabytesCame = () => (came === null ? undefined : Math.round(came / 1e5) / 10);
+
 // Things measured at each heartbeat, before the batch is sent (a game's length so far).
 const samples = new Set();
 

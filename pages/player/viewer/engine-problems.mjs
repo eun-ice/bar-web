@@ -60,12 +60,13 @@ function shortageProblem(error) {
     : new PageProblem("storageShort", { cause: error, detail: neededSize(bytes) });
 }
 
-// A failure ({error, reason}) of the game's files: no room for them, or one that cannot be had. Else null.
+// A failure ({error, reason, host}) of the game's files: no room for them, or one that cannot be had. Else null.
 export function filesProblem(result) {
   const shortage = shortageProblem(result.error);
   if (shortage) return shortage;
   if (!downloadProblem(result)) return null;
-  return new PageProblem("downloadFailed", { cause: result.error, detail: result });
+  const problem = new PageProblem("downloadFailed", { cause: result.error, detail: result });
+  return Object.assign(problem, { host: result.host });
 }
 
 export function startProblem(result) {

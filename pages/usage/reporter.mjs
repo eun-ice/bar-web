@@ -24,7 +24,14 @@ import { claimLost, LoadMark } from "./load-mark.mjs";
 import { Outbox } from "./outbox.mjs";
 import { PlaybackWatch } from "./playback-watch.mjs";
 import { listenForSeeks, SeekSource } from "./seek-source.mjs";
-import { listenTo, listenToErrors, listenToSteps, runSamples, stepNow } from "./track.mjs";
+import {
+  listenTo,
+  listenToErrors,
+  listenToSteps,
+  megabytesCame,
+  runSamples,
+  stepNow,
+} from "./track.mjs";
 import { viewportOf } from "./viewport.mjs";
 import { VisibilityLog } from "./visibility-log.mjs";
 import { isBeacon } from "./web-analytics.mjs";
@@ -263,7 +270,7 @@ export class Reporter {
   failed(error) {
     this.over = true;
     this.mark.end();
-    this.errors.report("load", error);
+    this.errors.report("load", error, { host: error?.host });
   }
 
   // Frames the browser calls long (Chromium's long-animation-frame entries), hidden or not:
@@ -362,6 +369,7 @@ export class Reporter {
       position: this.player ? Math.round(this.position()) : undefined,
       since: Math.round(this.seconds()),
       step: this.pictured ? undefined : (stepNow() ?? undefined),
+      mb: this.pictured ? undefined : megabytesCame(),
     };
   }
 

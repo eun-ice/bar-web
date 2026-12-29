@@ -27,7 +27,7 @@
 //   endAhead       true: no run needs what is on its way so far
 // Messages to the page: {phase}, {log: [lines]}, {progress}, {line: "lost" | "back"} (line.mjs),
 // {silentHost: its name, or null once it answers} (host-watch.mjs),
-// {done: result}, {error, step, file, reason} (load-error.mjs), {news: port}, on which the
+// {done: result}, {error, step, file, reason, host} (load-error.mjs), {news: port}, on which the
 // helper tells its downloads, {mapStored: true} once the map's whole archive is there, and {engine: {memory, renderInterface, gameFiles}} once the engine
 // runs.
 
@@ -637,6 +637,7 @@ function failFetch(error, entry) {
     step: "fallback",
     file: entry.path,
     reason: error.reason,
+    host: error.host,
   });
 }
 
@@ -774,6 +775,32 @@ async function inputsAhead(manifest, request, signals) {
   return inputs;
 }
 
+// The snapshot's download as one of the load's batches: {onRead, end}. One that is given up is no more
+// than what came of it. As the program, it is most likely in the browser's cache where the store has the
+// engine's files, and then it is not told.
+function snapshotReport(manifest, onRead) {
+  const report = progressReports(outbox.post, { batch: "snapshot", plannedFiles: 1 });
+  let isNew = false;
+  let receivedBytes = 0;
+  engineFilesBeside(manifest).programBytes.then(
+    (bytes) => {
+      isNew = bytes > 0;
+    },
+    () => {}, // told where the engine's files are waited for
+  );
+  const tell = (stats) => isNew && report({ receivedBytes, ...stats });
+  return {
+    onRead(came, all) {
+      receivedBytes = came;
+      tell({ plannedBytes: all, downloadedFiles: 0 });
+      onRead(came, all);
+    },
+    end: () =>
+      receivedBytes > 0 &&
+      tell({ plannedBytes: receivedBytes, downloadedFiles: 1, finished: true }),
+  };
+}
+
 // What a start of the setup card's choice needs until its map shows: the snapshot of its game, and only
 // where there is none, or none in time, what a load takes. Nothing more than the manifest on a site without an engine, whose policy lets nothing be compiled, or in a browser that cannot run it.
 async function startAhead(request, signals) {
@@ -782,8 +809,11 @@ async function startAhead(request, signals) {
   engineAhead(manifest);
   tellCompiled(manifest);
   const load = remembered(() => inputsAhead(manifest, request, signals));
-  const bring = async (options) =>
-    mayTakeSnapshot(request) ? snapshotStart(manifest, request, options) : NOTHING_FOUND;
+  const bring = async ({ onRead, ...options }) => {
+    if (!mayTakeSnapshot(request)) return NOTHING_FOUND;
+    const report = snapshotReport(manifest, onRead);
+    return snapshotStart(manifest, request, { ...options, ...report }).finally(report.end);
+  };
   const others = { came: line.bytes, program: programUnderWay(manifest) };
   const snapshot = snapshotAhead(bring, signals.choice, { others, tell: tellRest });
   const loadUnlessFound = async ({ snapshot: found }) => {
@@ -1151,6 +1181,7 @@ self.onmessage = async ({ data }) => {
       step: currentPhase,
       file: error.file,
       reason: error.reason,
+      host: error.host,
     });
   }
 };

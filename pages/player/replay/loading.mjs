@@ -6,7 +6,7 @@
 // same lines go to the console with their time, and with `?log=1` so does every line
 // the engine prints.
 
-import { noteStep, track } from "../../usage/track.mjs";
+import { noteCame, noteStep, track } from "../../usage/track.mjs";
 import { enginePhaseOf } from "./engine-phase.mjs";
 import { createQuietWatch, LOST_TEXT, QUIET_TEXT, silentText } from "./load-quiet.mjs";
 import { STAGES, stagesOf } from "./load-stages.mjs";
@@ -107,7 +107,9 @@ function addDownload(model, progress, now) {
   model.download = progress;
   model.batches.set(progress.batch ?? 0, progress);
   model.startedAt ??= now;
-  model.samples.push({ at: now, bytes: totals(model).receivedBytes });
+  const { receivedBytes, asideBytes } = totals(model);
+  noteCame(receivedBytes + asideBytes);
+  model.samples.push({ at: now, bytes: receivedBytes });
   model.samples = model.samples.filter((s) => now - s.at <= 2 * SPEED_WINDOW_MS);
 }
 

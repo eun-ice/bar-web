@@ -23,12 +23,13 @@ export function createShared() {
 }
 
 export class BridgeError extends Error {
-  constructor(message, { file, step, reason } = {}) {
+  constructor(message, { file, step, reason, host } = {}) {
     super(message);
     this.name = "BridgeError";
     this.file = file;
     this.step = step;
     this.reason = reason; // load-error.mjs
+    this.host = host;
   }
 }
 
@@ -91,6 +92,7 @@ export function serve({ control, data }, listen, answer) {
         file: error?.file,
         step: error?.step,
         reason: error?.reason,
+        host: error?.host,
       });
       const encoded = new TextEncoder().encode(text).subarray(0, CHUNK);
       data.set(encoded);

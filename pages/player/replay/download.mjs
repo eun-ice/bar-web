@@ -5,7 +5,7 @@
 // `maxBytes`, so a hostile server cannot fill the device's storage.
 
 import { createLine, Stalled } from "./line.mjs";
-import { AttemptError, LoadError } from "./load-error.mjs";
+import { AttemptError, hostOf, LoadError } from "./load-error.mjs";
 import { createParts } from "./parts.mjs";
 import { isStorageFull } from "./storage-full.mjs";
 
@@ -169,6 +169,7 @@ function loadError(entry, error) {
     step,
     attempts,
     reason,
+    host: hostOf(entry.url),
     cause: error.cause ?? error,
   });
 }

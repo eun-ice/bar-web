@@ -125,7 +125,7 @@ export function watchWorker(worker, run) {
     loading.receive(data);
     if (data.engine) engine(data.engine);
     if (data.done) finished(data.done);
-    if (data.error) finished({ error: data.error, reason: data.reason });
+    if (data.error) finished({ error: data.error, reason: data.reason, host: data.host });
   };
   worker.onerror = (event) => {
     trackError("worker", { message: event.message, stack: placeOf(event) }, { worker: "engine" });

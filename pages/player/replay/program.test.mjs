@@ -77,6 +77,7 @@ test("a program that does not compile, or has no memory, is not asked for again"
 test("a missing program fails at once", async () => {
   const { asked, result } = await load(new Response("", { status: 404 }));
   assert.deepEqual([asked.length, result.reason], [1, "missing"]);
+  assert.equal(result.host, new URL(URL_).host);
 });
 
 const EMPTY_MODULE = new Uint8Array([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);

@@ -509,7 +509,8 @@ function watchNetSync(run) {
 // For a game on BAR's server, the engine stopping is a disconnect.
 function engineStopped(run, done) {
   if (run.net) track("disconnect", { kind: "game" });
-  return done?.error ? { error: done.error, reason: done.reason } : ended(run, "ended");
+  if (!done?.error) return ended(run, "ended");
+  return { error: done.error, reason: done.reason, host: done.host };
 }
 
 async function connectionLost(run) {

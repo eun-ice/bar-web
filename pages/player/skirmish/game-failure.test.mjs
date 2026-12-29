@@ -19,8 +19,14 @@ const mapShown = [{ phase: "prepared" }, { phase: "shown" }];
 
 test("once the engine's map shows, the loading screen is gone and a card tells the failure", () => {
   const failed = { firstPictureMs: null, phases: mapShown };
-  const damaged = gameFailure({ ...failed, error: "code.pack: content hash", reason: "content" });
+  const damaged = gameFailure({
+    ...failed,
+    error: "code.pack: content hash",
+    reason: "content",
+    host: "data.example",
+  });
   assert.equal(damaged.kind, "downloadFailed");
+  assert.equal(damaged.host, "data.example");
   const full = gameFailure({ ...failed, error: "StorageShort: 7000000 bytes needed" });
   assert.equal(full.kind, "storageShort");
   assert.equal(gameFailure({ ...failed, error: "engine exit code 1" }).kind, "gameStopped");

@@ -23,7 +23,8 @@ export function gameFailure(result, { hosting = false } = {}) {
   if (result.error === GPU_LOST) return new PageProblem(hosting ? "hostGpuLost" : "gpuLost");
   if (result.error === CONNECTION_LOST) return new PageProblem("gameLost");
   if (result.cannotDraw) return new PageProblem("cannotDraw", { cause: result.cannotDraw });
-  if (onLoadingScreen(result)) return Object.assign(new Error(result.error), { shown: true });
+  if (onLoadingScreen(result))
+    return Object.assign(new Error(result.error), { shown: true, host: result.host });
   const files = filesProblem(result);
   if (files) return files;
   const kind = OUT_OF_MEMORY.test(result.error) ? "outOfMemory" : "gameStopped";

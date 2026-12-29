@@ -126,7 +126,7 @@ export const MEASURED = {
     },
   },
   leave: {
-    when: "the page was hidden (another tab, the app left, the screen locked) or unloaded (closed, navigated away; bfcache: kept to come back to): seconds watched in all (wall-clock), video seconds played in all (missing in older events), the play head, seconds since the page opened, and before the first picture the load's step",
+    when: "the page was hidden (another tab, the app left, the screen locked) or unloaded (closed, navigated away; bfcache: kept to come back to): seconds watched in all (wall-clock), video seconds played in all (missing in older events), the play head, seconds since the page opened, and before the first picture the load's step and the megabytes it had downloaded (a skirmish or an engine page, once started)",
     fields: {
       why: ["hidden", "unload", "bfcache"],
       seconds: "number",
@@ -134,6 +134,7 @@ export const MEASURED = {
       position: "int?",
       since: "int",
       step: "word?",
+      mb: "number?",
     },
   },
   back: {
@@ -161,7 +162,7 @@ export const MEASURED = {
     fields: { mbit: "number", need_mbit: "number", position: "int" },
   },
   error: {
-    when: "an error, a refused promise, a resource that failed, a lost graphics device, a worker's error, or a failed load (a skirmish's engine that stopped with an error is one): its class, whole message, stack frames, causes and signature; the engine's last log lines for a load or engine failure; the page's state (loading, shown), the play head and seconds since the page opened, the engine build. Only the first of a signature and at most 10 a page load (3 a minute) are sent so; the rest are counted (error_repeat)",
+    when: "an error, a refused promise, a resource that failed, a lost graphics device, a worker's error, or a failed load (a skirmish's engine that stopped with an error is one): its class, whole message, stack frames, causes and signature; the engine's last log lines for a load or engine failure; the page's state (loading, shown), the play head and seconds since the page opened, the engine build, and for a load that a file ended, the host it was asked of. Only the first of a signature and at most 10 a page load (3 a minute) are sent so; the rest are counted (error_repeat)",
     fields: {
       kind: ["error", "rejection", "resource", "device-lost", "load", "worker", "engine"],
       class: "class?",
@@ -178,6 +179,7 @@ export const MEASURED = {
       build: "word?",
       tag: "word?",
       path: "path?",
+      host: "word?",
       worker: "word?",
     },
   },

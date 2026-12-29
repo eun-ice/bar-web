@@ -2,7 +2,7 @@
 // and asked for again when the connection drops, which that loader does not do.
 
 import { checkStatus, persist } from "./download.mjs";
-import { AttemptError } from "./load-error.mjs";
+import { AttemptError, hostOf } from "./load-error.mjs";
 
 // The program's address: the manifest's `wasm` (a built site's is on a data host), else beside the
 // script.
@@ -109,7 +109,10 @@ export function programLoader(url, options) {
         onReady();
         receive(instance, module);
       })
-      .catch(fail);
+      .catch((error) => {
+        if (error.reason) error.host = hostOf(url); // one of the download (load-error.mjs)
+        fail(error);
+      });
     return {};
   };
   return { instantiateWasm, failed };

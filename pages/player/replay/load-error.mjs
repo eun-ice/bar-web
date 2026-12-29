@@ -6,13 +6,24 @@
 //   storage  the browser could not write it
 
 export class LoadError extends Error {
-  constructor(message, { file, step, attempts, reason, cause } = {}) {
+  // host: the one it was asked of
+  constructor(message, { file, step, attempts, reason, host, cause } = {}) {
     super(message, { cause });
     this.name = "LoadError";
     this.file = file;
     this.step = step;
     this.attempts = attempts;
     this.reason = reason;
+    this.host = host;
+  }
+}
+
+// An address's host alone, as the usage events tell of a file that did not come.
+export function hostOf(url, base = globalThis.location?.href) {
+  try {
+    return new URL(url, base).host;
+  } catch {
+    return undefined;
   }
 }
 
