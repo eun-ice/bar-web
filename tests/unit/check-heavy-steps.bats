@@ -134,3 +134,10 @@ in_time() {
   END_GRACE=1 CHECK_SILENCE=1 step "engine viewer" sleep 60 >/dev/null 2>&1
   [ "${FAILED[*]}" = "engine viewer" ]
 }
+
+@test "the light engine's build is kept for the built site and hidden from the other steps" {
+  # shellcheck disable=SC2016 # expanded by the inner shell
+  run env LIGHT_WASM_BUILD_DIR=/builds/light bash -c \
+    'source "$1/check.sh"; echo "${LIGHT_WASM_BUILD_DIR:-hidden} ${LIGHT_BUILDS[*]}"' _ "$SCRIPTS"
+  [ "$output" = "hidden LIGHT_WASM_BUILD_DIR=/builds/light" ]
+}

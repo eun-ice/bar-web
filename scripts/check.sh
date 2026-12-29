@@ -13,6 +13,7 @@
 #   CHECK_SILENCE           seconds a step may say nothing before it is ended and fails (default 900)
 #   WASM_BUILD_DIR          the web build, seen only by the engine viewer and built site steps
 #   CHECK_WASM_BUILD_DIR    the same, and wins, for a shell that exports WASM_BUILD_DIR
+#   LIGHT_WASM_BUILD_DIR, LIGHT_WASM32_BUILD_DIR   the light engine's, seen only by the built site step
 
 set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -26,6 +27,11 @@ source "$REPO/scripts/engine-builds.sh"
 # The web build override is the slow steps' alone: the other steps run without it.
 VIEWER_BUILD=${CHECK_WASM_BUILD_DIR:-${WASM_BUILD_DIR:-}}
 unset WASM_BUILD_DIR CHECK_WASM_BUILD_DIR
+LIGHT_BUILDS=()
+for name in LIGHT_WASM_BUILD_DIR LIGHT_WASM32_BUILD_DIR; do
+  [[ -z ${!name:-} ]] || LIGHT_BUILDS+=("$name=${!name}")
+  unset "$name"
+done
 
 FAILED=()
 TIMES=()
@@ -384,12 +390,12 @@ built_site() {
 
 built_site_run() {
   echo "$((SECONDS - LOCK_ASKED)) waiting for the heavy lock" >>"$PART_TIMES"
-  timed "the pages" env WASM_BUILD_DIR="$VIEWER_BUILD" scripts/check-built-site.sh
+  timed "the pages" env WASM_BUILD_DIR="$VIEWER_BUILD" "${LIGHT_BUILDS[@]}" scripts/check-built-site.sh
 }
 
 built_site_stamped() {
   local inputs
-  inputs=$(WASM_BUILD_DIR=$VIEWER_BUILD scripts/check-built-site.sh --inputs)
+  inputs=$(env WASM_BUILD_DIR="$VIEWER_BUILD" "${LIGHT_BUILDS[@]}" scripts/check-built-site.sh --inputs)
   stamped_step "built site" built_site "$inputs"
 }
 
