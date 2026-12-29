@@ -130,3 +130,13 @@ test("where the camera stopped is drawn after the rest, however long that was", 
   }
   assert.equal(drawn[0], 5000);
 });
+
+test("a frame that is wanted does not wait for the rest after a slow one", () => {
+  const rest = new DrawRest();
+  rest.calm(0);
+  rest.due(0, PAUSED);
+  assert.equal(rest.due(1000, PAUSED), false); // the frame took a second
+  rest.want();
+  assert.equal(rest.due(1010, PAUSED), true);
+  assert.equal(rest.due(1020, PAUSED), false);
+});

@@ -127,6 +127,11 @@ function panelOf(onReady, touch, footer) {
   };
 }
 
+export function lookAtBox(viewer, box) {
+  const { x, z, half } = boxView(box);
+  focusClear(viewer, [x, viewer.groundHeight(x, z), z], half * VIEW_MARGIN);
+}
+
 // `footer`: an element at the card's foot. `keepView`: the camera stays where the player has it.
 function create({ viewer, canvas, root, gameData, host, footer = null, keepView = false }) {
   const layer = createScreenLayer(viewer, canvas, "start-layer");
@@ -178,8 +183,7 @@ function create({ viewer, canvas, root, gameData, host, footer = null, keepView 
     const box = ownBox(answer);
     if (focused || !box) return;
     focused = true;
-    const { x, z, half } = boxView(box);
-    focusClear(viewer, [x, viewer.groundHeight(x, z), z], half * VIEW_MARGIN);
+    lookAtBox(viewer, box);
   }
 
   function frame() {
