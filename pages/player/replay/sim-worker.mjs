@@ -286,13 +286,13 @@ function setupInputs(manifest, request, { setup = request.setup, ahead } = {}) {
 // A game that goes on from a snapshot waits for none of its content: the snapshot carries what is
 // read first (snapshot/pieces.mjs), and the rest comes while the game runs. The engine waits for a
 // file that it opens before.
-async function resumedInputs(manifest, request) {
+async function resumedInputs(manifest, request, signal) {
   const { base } = request.source;
   const cacheDir = await openCache(CACHE_NAME);
   const contentDir = await openContent(cacheDir);
   const files = await prepareResumed(cacheDir, manifest.mounts);
-  phase("content");
-  const source = await openSource(request.source, contentDir);
+  phase("content", outbox.of(signal));
+  const source = await openSource(request.source, contentDir, signal);
   const content = await resumedContent(source, request.setup);
   files.mounts[CONTENT_MOUNT] = content.blobs;
   files.content = { source: "http", game: content.game, lazy: true, ...source.stats() };
@@ -784,7 +784,7 @@ async function startAhead(request, signals) {
   engineAhead(manifest);
   tellCompiled(manifest);
   const inputs = await setupInputs(manifest, request, { ahead: signals.map });
-  const bring = (signal) => foundSnapshot(manifest, request, signal);
+  const bring = (signal) => snapshotStart(manifest, request, signal);
   return { inputs, beside: snapshotBeside(bring, signals.choice) };
 }
 
@@ -801,21 +801,21 @@ function bringAhead(request) {
 // A run asks once more for what failed ahead of it.
 const retried = (ask) => (contentAhead ? ask().catch(ask) : ask());
 
-async function startFromAhead(manifest, request) {
+async function startFromAhead(request) {
   const { inputs, beside } = await contentAhead.take(request.setup);
-  return startWith(manifest, request, beside.taken(), () => inputs);
+  return orLoad(beside.taken(), () => inputs);
 }
 
 // A snapshot costs a start more download than a load: without a card before it, only who asks for one waits.
 async function freshStart(manifest, request) {
-  const found = request.snapshots === true ? await foundSnapshot(manifest, request) : NOTHING_FOUND;
-  return startWith(manifest, request, found, () => runInputs(manifest, request));
+  const found = request.snapshots === true ? await snapshotStart(manifest, request) : NOTHING_FOUND;
+  return orLoad(found, () => runInputs(manifest, request));
 }
 
 // What was brought ahead, else what the run brings itself.
 function startOf(manifest, request) {
   const fresh = () => freshStart(manifest, request);
-  return contentAhead ? startFromAhead(manifest, request).catch(fresh) : fresh();
+  return contentAhead ? startFromAhead(request).catch(fresh) : fresh();
 }
 
 // What stands in for the game's LuaUI: its entry file, and the texts it finds in the write directory.
@@ -870,22 +870,22 @@ async function findSnapshotOf(manifest, request) {
   return snapshotFor(await describeSetup(manifest, request), { contentBase, threads });
 }
 
-// (snapshot/beside.mjs) What the data host has of this game, usable or not.
-async function foundSnapshot(manifest, request, signal) {
+// (snapshot/beside.mjs) A start from the data host's snapshot of this game, its files opened.
+async function snapshotStart(manifest, request, signal) {
   const wanted = await findSnapshotOf(manifest, request);
   if (!wanted) return NOTHING_FOUND;
   const onFailure = (error) => note(`no start from the snapshot: ${errorText(error)}`);
   const snapshot = await bringSnapshot(wanted, onFailure, { phone: request.phone, line, signal });
-  return { snapshot, refused: snapshot === null };
+  if (!snapshot) return { snapshot, refused: true };
+  const inputs = withMapParts(
+    await resumedInputs(manifest, request, signal),
+    snapshot.state.pieces,
+  );
+  return { inputs, snapshot, refused: false };
 }
 
-// The files of a start and the snapshot that it goes on from, or null for a load, whose files
-// `load` brings.
-async function startWith(manifest, request, { snapshot, refused }, load) {
-  if (!snapshot) return { inputs: await load(), snapshot, refused };
-  const inputs = await resumedInputs(manifest, request);
-  return { inputs: withMapParts(inputs, snapshot.state.pieces), snapshot, refused };
-}
+// `found` as snapshotStart answers it, or the load with the files that `load` brings.
+const orLoad = async (found, load) => (found.snapshot ? found : { ...found, inputs: await load() });
 
 // A snapshot is made of the setup that its description names.
 const askedRun = (request) =>
