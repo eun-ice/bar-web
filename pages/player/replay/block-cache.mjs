@@ -1,12 +1,20 @@
 // An LRU read-through block cache for the read-only mounts: zlib's gzread asks for 8 KiB at
 // a time, and each WORKERFS read is a synchronous FileReaderSync call.
+// A block's memory is given back as soon as it is dropped, so `fetchBlock(start, end)` must give
+// bytes nobody else holds.
+
+import { letGo } from "../../../renderer/ts/scene/dist/reader/let-go.js";
 
 export function createBlockCache({ blockSize = 1 << 20, maxBlocks = 64 } = {}) {
   const blocks = new Map(); // key -> Uint8Array, in order of last use
   const stats = { hits: 0, misses: 0 };
   let most = maxBlocks;
 
-  const dropOldest = () => blocks.delete(blocks.keys().next().value);
+  function dropOldest() {
+    const [id, bytes] = blocks.entries().next().value;
+    blocks.delete(id);
+    letGo(bytes);
+  }
 
   function block(key, index, fetchBlock) {
     const id = `${key}:${index}`;

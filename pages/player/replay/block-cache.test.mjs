@@ -61,3 +61,19 @@ test("the least recently used block is evicted", () => {
     [4, 8],
   ]);
 });
+
+test("a dropped block gives its memory back, and is fetched again when it is read again", () => {
+  const cache = createBlockCache({ blockSize: 4, maxBlocks: 1 });
+  const blocks = [];
+  const fetchBlock = (start, end) => blocks[blocks.push(FILE.slice(start, end)) - 1];
+  const read = (position) => {
+    const buffer = new Uint8Array(4);
+    cache.read("f", FILE.length, fetchBlock, buffer, 0, 4, position);
+    return [...buffer];
+  };
+  assert.deepEqual(read(0), [0, 1, 2, 3]);
+  assert.deepEqual(read(4), [4, 5, 6, 7]);
+  assert.equal(blocks[0].length, 0);
+  assert.deepEqual(read(0), [0, 1, 2, 3]);
+  assert.equal(blocks.length, 3);
+});
