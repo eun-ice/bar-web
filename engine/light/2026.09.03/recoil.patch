@@ -1,4 +1,4 @@
-# recoil: 2026.09.03 with its series..web/light-join-all
+# recoil: 2026.09.03 with its series..web/light-join-2
 # Written by scripts/engine-patches.sh export-light; applied by scripts/engine-patches.sh apply.
 
 diff --git a/rts/Game/CMakeLists.txt b/rts/Game/CMakeLists.txt
@@ -3101,6 +3101,26 @@ index 0000000000000000000000000000000000000000..b940b761a7be9d38e17a8bf2bdbdf425
 +#endif
 +
 +#endif
+diff --git a/rts/System/Platform/Wasm/IdleThreads.js b/rts/System/Platform/Wasm/IdleThreads.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..05f18690c382669fbb2f88b01e964740a422759a
+--- /dev/null
++++ b/rts/System/Platform/Wasm/IdleThreads.js
+@@ -0,0 +1,14 @@
++/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
++
++// Emscripten keeps the worker of every thread that has ended, for the next one. The load starts
++// many short threads, so more than half of the workers would stay idle for the whole game.
++
++addToLibrary({
++  // The page calls it once the game runs. A thread started later gets a new worker.
++  $endIdleThreads__deps: ['$PThread', '$terminateWorker'],
++  $endIdleThreads: () => {
++    var idle = PThread.unusedWorkers.splice(0);
++    idle.forEach(terminateWorker);
++    return idle.length;
++  },
++});
 diff --git a/rts/System/Platform/Wasm/LeftOut.h b/rts/System/Platform/Wasm/LeftOut.h
 new file mode 100644
 index 0000000000000000000000000000000000000000..4692382fefd9877bf6bb960ddcf15ccb2046fa74
@@ -3832,7 +3852,7 @@ index 65b7d7c3e98af7531031333418263817a80820ee..9a060bf2629562ff7711b406460340fe
  
  constexpr int MAX_REC_DEPTH = 7;
 diff --git a/rts/build/cmake/Wasm/RecoilWasm.cmake b/rts/build/cmake/Wasm/RecoilWasm.cmake
-index 5112005ee0dbaa912b6b800f7e4c717fb96e50c0..3636aa12dde86ad6a5fed936df4a4f7ca4695078 100644
+index 5112005ee0dbaa912b6b800f7e4c717fb96e50c0..3a72a7df3394e69deca9d3525915db2dba3f3b12 100644
 --- a/rts/build/cmake/Wasm/RecoilWasm.cmake
 +++ b/rts/build/cmake/Wasm/RecoilWasm.cmake
 @@ -61,8 +61,12 @@ add_library(prd::libcurl ALIAS recoil_wasm_curl_stub)
@@ -3880,7 +3900,7 @@ index 5112005ee0dbaa912b6b800f7e4c717fb96e50c0..3636aa12dde86ad6a5fed936df4a4f7c
  # node: the engine sees the real file system (NODERAWFS).
  set(RECOIL_WASM_NODE_LINK_FLAGS -sNODERAWFS=1)
  # web: an ES module factory, createSpringHeadless(), imported by a
-@@ -108,13 +123,18 @@ set(RECOIL_WASM_NODE_LINK_FLAGS -sNODERAWFS=1)
+@@ -108,13 +123,19 @@ set(RECOIL_WASM_NODE_LINK_FLAGS -sNODERAWFS=1)
  # read-only WORKERFS mount (read on demand from File objects, never copied into
  # wasm memory), the write directory in memory. wasmMemory is exported for the
  # page's memory figure.
@@ -3894,13 +3914,14 @@ index 5112005ee0dbaa912b6b800f7e4c717fb96e50c0..3636aa12dde86ad6a5fed936df4a4f7c
  	-sEXPORT_NAME=createSpringHeadless
  	-lworkerfs.js
 -	-sEXPORTED_RUNTIME_METHODS=FS,WORKERFS,wasmMemory
-+	-sEXPORTED_RUNTIME_METHODS=FS,WORKERFS,wasmMemory,snapshotThreads,resumeSnapshot
++	-sEXPORTED_RUNTIME_METHODS=FS,WORKERFS,wasmMemory,snapshotThreads,resumeSnapshot,endIdleThreads
 +	"--js-library=${RECOIL_WASM_PLATFORM_DIR}/Snapshot.js"
++	"--js-library=${RECOIL_WASM_PLATFORM_DIR}/IdleThreads.js"
 +	-sINCOMING_MODULE_JS_API=ENVIRONMENT,arguments,instantiateWasm,locateFile,noExitRuntime,noInitialRun,onAbort,onExit,onRuntimeInitialized,postRun,preInit,preRun,print,printErr,stderr,stdin,stdout,thisProgram,wasm,websocket,wasmMemory
  )
  if(RECOIL_WASM_ENV STREQUAL "web")
  	list(APPEND RECOIL_WASM_LINK_FLAGS ${RECOIL_WASM_WEB_LINK_FLAGS})
-@@ -206,3 +226,14 @@ function(recoil_wasm_link_static_ai)
+@@ -206,3 +227,14 @@ function(recoil_wasm_link_static_ai)
  	target_link_libraries(engine-headless recoil_wasm_static_ai)
  endfunction()
  cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL recoil_wasm_link_static_ai)

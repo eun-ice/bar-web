@@ -45,6 +45,7 @@ The rows without "always" are behind `HEADLESS`: a full engine compiles upstream
 | L30 | `rts/Lua/`: the garbage collector's control | Lua's garbage is collected once a state has grown by half | it was skipped at random, by the share of a limit of gigabytes, which left many times the live data |
 | L31 | `rts/Sim/`: the pools of units, features, weapons and projectiles, `rts/Map/`: the map damage's | the pools grow in smaller chunks, and as they are needed | the first chunk was far larger than a duel needs. Same order of ids |
 | L32 | `rts/Sim/Misc/GroundBlockingObjectMap.*` | cells only where objects have stood | most of a map stays empty |
+| L33 | new `rts/System/Platform/Wasm/IdleThreads.js`, `RecoilWasm.cmake` | in the browser: `endIdleThreads` ends the workers of threads that have ended, and the page calls it at the first frame | Emscripten keeps them for the next threads: 14 of 24 after a load, about 60 MB. A thread started later gets a new worker, in about 50 ms |
 
 ## Memory log
 
