@@ -782,12 +782,13 @@ function startOf(manifest, request) {
 }
 
 // What stands in for the game's LuaUI: its entry file, and the texts it finds in the write directory.
-async function luaUIOf(request, settings, startUnit) {
+async function luaUIOf(request, settings, fromSnapshot) {
   const luaUI = luaUIReplacement(luaUIModeOf(request), settings, {
     ...request.uiOptions,
     autoReady: request.placeStart !== true,
     netPlayer: request.play === true,
-    startUnit,
+    fromSnapshot,
+    startUnit: fromSnapshot && commanderToTell(request.setup),
   });
   const files = await Promise.all(
     (luaUI?.files ?? []).map(async ({ path, text, url }) => ({
@@ -877,7 +878,7 @@ async function run(asked) {
   const expected = live
     ? { replay: null, lastFrame: SKIRMISH_FRAMES, demo: [] }
     : expectedUntil(inputs.expected, request.frames);
-  const luaUI = await luaUIOf(request, settings, snapshot && commanderToTell(request.setup));
+  const luaUI = await luaUIOf(request, settings, Boolean(snapshot));
   const script = await liveScript(request, files.mounts, inputs.demoFile);
   if (luaUI.entry && inputs.sdpFiles)
     files.mounts[CONTENT_MOUNT] = await withLuaUIStub(

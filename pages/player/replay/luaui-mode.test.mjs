@@ -148,3 +148,16 @@ test("the player's commander is told to the game where it is given", () => {
   assert.ok(filesOf({ startUnit: "corcom" }).includes(path));
   assert.ok(!filesOf({ startUnit: null }).includes(path));
 });
+
+test("only a game from a snapshot runs BAR's loading settings, before anything else", () => {
+  const LOADING = "luaintro/springconfig.lua";
+  const textOf = (mode, options) => luaUIReplacement(mode, on, options).handler.text;
+  for (const mode of ["whitelist", "barui"]) {
+    assert.ok(!textOf(mode, {}).includes(LOADING), mode);
+    const text = textOf(mode, { fromSnapshot: true });
+    assert.ok(text.includes(LOADING), mode);
+    assert.ok(text.indexOf(LOADING) < text.indexOf("VFS.LoadFile(STARTUP"), mode);
+  }
+  const barui = textOf("barui", { fromSnapshot: true });
+  assert.ok(barui.indexOf(LOADING) < barui.indexOf("barWebUI.Install"));
+});

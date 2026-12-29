@@ -189,10 +189,14 @@ const AROUND = {
   after: "barWebUI.Attach()",
 };
 
-export function barUiHandler(whitelisted, files) {
+// `before`: Lua that runs first of all.
+export function barUiHandler(whitelisted, files, before = "") {
   const admitted = panelsOf(files).map((p) => p.file);
   const support = admitted.length > 0 ? PANEL_SUPPORT.map(([file]) => file) : [];
-  return whitelistHandler([...whitelisted, ...admitted, ...support], AROUND);
+  return whitelistHandler([...whitelisted, ...admitted, ...support], {
+    ...AROUND,
+    before: `${before}\n${AROUND.before}`,
+  });
 }
 
 export { HANDLER_PATH };

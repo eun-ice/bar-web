@@ -70,10 +70,17 @@ function readyWidgets({ autoReady, netPlayer, probes }) {
 const startUnit = ({ startUnit: unit }) =>
   unit ? [{ path: START_UNIT_PATH, text: startUnitWidget(unit) }] : [];
 
-function whitelist(own, extra = []) {
+// BAR's loading screen sets settings that its interface reads, such as `ui_scale`, from the player's.
+// A game from a snapshot was loaded with other settings, so there LuaUI runs that file first.
+const LOADING_SETTINGS = 'VFS.Include("luaintro/springconfig.lua", nil, VFS.ZIP)';
+const settingsFirst = ({ fromSnapshot }) => (fromSnapshot ? LOADING_SETTINGS : "");
+
+function whitelist(own, uiOptions) {
+  const logger = uiOptions.netPlayer ? [LOGGER_FILE] : [];
+  const around = { before: settingsFirst(uiOptions), after: "" };
   return {
     entry: WHITELIST_ENTRY,
-    handler: { path: WHITELIST_PATH, text: whitelistHandler([...WHITELISTED, ...extra]) },
+    handler: { path: WHITELIST_PATH, text: whitelistHandler([...WHITELISTED, ...logger], around) },
     files: own,
   };
 }
@@ -88,7 +95,11 @@ function barUi(own, uiOptions) {
     entry: WHITELIST_ENTRY,
     handler: {
       path: WHITELIST_PATH,
-      text: barUiHandler([...WHITELISTED, ...logger, ...standIns], uiOptions.panels),
+      text: barUiHandler(
+        [...WHITELISTED, ...logger, ...standIns],
+        uiOptions.panels,
+        settingsFirst(uiOptions),
+      ),
     },
     files: [...own, ...barUiFiles(uiOptions), ...(uiOptions.settingFiles ?? [])],
   };
@@ -103,12 +114,13 @@ function barUi(own, uiOptions) {
 // `netPlayer`: a net game's player (luaui-net-player.mjs), readied as `autoReady` says,
 // measuring the orders' round trip unless `probes` is false.
 // `startUnit`: the commander to tell the game before it begins (luaui-start-unit.mjs).
+// `fromSnapshot`: the game goes on from a snapshot (snapshot/).
 // `logger`: the replay logger runs beside BAR's panels.
 export function luaUIReplacement(mode, settings, uiOptions = {}) {
   if (luaUIIsOff(settings) || mode === "stub" || !LUAUI_MODES.includes(mode))
     return { entry: ENTRY_STUB, handler: { path: HANDLER_PATH, text: HANDLER }, files: [] };
   const own = [DATA_SOURCE, PAUSE, ...readyWidgets(uiOptions), ...startUnit(uiOptions)];
-  if (mode === "whitelist") return whitelist(own, uiOptions.netPlayer ? [LOGGER_FILE] : []);
+  if (mode === "whitelist") return whitelist(own, uiOptions);
   if (mode === "barui") return barUi(own, uiOptions);
   return null;
 }
