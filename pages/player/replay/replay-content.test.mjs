@@ -23,6 +23,7 @@ import {
   mapEntry,
   poolEntries,
   replayContent,
+  shownFirst,
   startEntries,
 } from "./replay-content.mjs";
 import { folderSource } from "./sources.mjs";
@@ -454,6 +455,22 @@ test("of the pinned map only the parts read first come ahead, the whole while th
   assert.deepEqual([content.background[0].path, content.background[0].size], [PINNED_MAP, size]);
   assert.ok(content.blobs.every(({ name }) => name !== PINNED_MAP));
   assert.match(content.cache, /name = "pinewood_derby_v1\.sd7"/);
+});
+
+test("what a skirmish shows first is fetched in its order, without what the game has not got", () => {
+  const file = (name, size, n) => ({ name, size, crc32: n, md5: String(n).repeat(32) });
+  const sdpFiles = [
+    file("objects3d/Units/ARMMEX.s3o", 10, 1),
+    file("unittextures/arm_color.dds", 2 ** 24, 2),
+    file("objects3d/Units/ARMCOM.s3o", 10, 3),
+    file("objects3d/Units/armfus.s3o", 10, 4),
+  ];
+  const entries = shownFirst({ ...PINNED, faction: "Armada" }, sdpFiles);
+  assert.deepEqual(
+    entries.map(({ stamp }) => stamp[0]),
+    ["3", "2", "1"],
+  );
+  assert.ok(entries.every(({ priority }) => priority === "auto"));
 });
 
 test("a host that gives no parts leaves the engine to wait for the whole map", async () => {

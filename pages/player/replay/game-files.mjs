@@ -11,7 +11,9 @@
 
 import { poolContent } from "../data/gzip.mjs";
 
-const PAGE_CONCURRENCY = 8; // reads in flight (a selection asks for a hundred)
+// Reads in flight. A selection asks for a hundred, and beside a large download each round of them
+// waits for what the host has already sent of that.
+const PAGE_CONCURRENCY = 24;
 
 // The package's paths (any case) to their pool entries (`entries`: by md5).
 export function fileIndex(sdpFiles, entries) {

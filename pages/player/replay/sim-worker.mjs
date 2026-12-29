@@ -441,7 +441,7 @@ function lazyInputs(content, base) {
   const copies = withUrls(content.copies, base);
   const { lazyMap } = content;
   const withUrl = (e) => ({ ...e, url: entryUrl(base, e) });
-  const whenIdle = (e) => ({ ...withUrl(e), priority: "low" });
+  const whenIdle = (e) => ({ priority: "low", ...withUrl(e) });
   return {
     sdpFiles: content.sdpFiles,
     lazyMap: lazyMap && { ...lazyMap, entry: withUrl(lazyMap.entry) },
