@@ -72,5 +72,7 @@ test("a phase is marked once, at its first time", () => {
 test("a start tells whether it went on from a snapshot, refused one or had none", () => {
   assert.equal(snapshotUse([{ phase: "snapshot-found" }, { phase: "snapshot-read" }]), "used");
   assert.equal(snapshotUse([{ phase: "snapshot-refused" }, { phase: "content" }]), "refused");
+  assert.equal(snapshotUse([{ phase: "snapshot-gave-up" }]), "gave_up");
+  assert.equal(snapshotUse([{ phase: "snapshot-too-far" }]), "too_far");
   assert.equal(snapshotUse([{ phase: "content" }]), undefined);
 });

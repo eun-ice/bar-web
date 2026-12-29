@@ -31,12 +31,19 @@ const firstAt = (phases, names) => {
   return times.length > 0 ? Math.min(...times) : undefined;
 };
 
-// How a game started from a snapshot (snapshot/find.mjs): "used", "refused" where it was found but
-// not usable and the load took its place, undefined where there was none.
-export function snapshotUse(phases) {
-  if (phases.some((p) => p.phase === "snapshot-read")) return "used";
-  return phases.some((p) => p.phase === "snapshot-refused") ? "refused" : undefined;
-}
+// How a game started from a snapshot, by the phase that tells it: "used", or where the load took its
+// place "refused" (not usable), "gave_up" (waited for in vain) or "too_far" (its rest took too long to be
+// waited for).
+const SNAPSHOT_USES = {
+  "snapshot-read": "used",
+  "snapshot-refused": "refused",
+  "snapshot-gave-up": "gave_up",
+  "snapshot-too-far": "too_far",
+};
+
+// undefined where there was none.
+export const snapshotUse = (phases) =>
+  phases.map(({ phase }) => SNAPSHOT_USES[phase]).find((use) => use !== undefined);
 
 // {files_ms, program_ms, ...}: each stretch's milliseconds, from the first phase on.
 export function loadTimeline(phases) {
