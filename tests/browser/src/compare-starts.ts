@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import type { Browser, BrowserContextOptions, Page } from "playwright-core";
+import { ACCEPTED_KEY } from "../../../pages/player/viewer/download-notice.mjs";
 import { launchHeadless } from "./browser.ts";
 import { EXIT } from "./config.ts";
 import { differences, type Picture, type Region } from "./picture-difference.ts";
@@ -57,12 +58,13 @@ function addressOf(address: string, fromSnapshot: boolean): string {
   return url.href;
 }
 
-// A first visit, in a context of its own.
+// A first visit, in a context of its own. The owner of a phone has agreed to the download.
 async function visit(browser: Browser, userAgent: string, { viewport, phone, config }: Options) {
   const touch: BrowserContextOptions = phone ? { isMobile: true, hasTouch: true } : {};
   const context = await browser.newContext({ viewport, userAgent, ...touch });
   const kept = JSON.stringify({ config, widgetData: null });
-  await context.addInitScript((text) => localStorage.setItem("bar-web.bar-config", text), kept);
+  const stored = { "bar-web.bar-config": kept, [ACCEPTED_KEY]: "1" };
+  await context.addInitScript((entries) => Object.assign(localStorage, entries), stored);
   return context;
 }
 
