@@ -2,9 +2,10 @@
 // same way (docs/interface-guide.md, "When something goes wrong").
 
 import { failureText, refusalText } from "./conversion-texts.mjs";
+import { PAGE_FAILED, RETRY } from "./page-failed.mjs";
 
 export const ACTIONS = {
-  retry: "Try again",
+  retry: RETRY,
   home: "All replays",
   convert: "Submit it",
   recorded: "Watch recorded replays",
@@ -36,6 +37,7 @@ export function reasonOf(error) {
 }
 
 export const PROBLEMS = {
+  pageFailed: () => PAGE_FAILED,
   offline: (what) => ({
     title: "You are offline",
     text: `${what} loads by itself when the connection is back.`,

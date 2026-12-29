@@ -183,6 +183,14 @@ export const MEASURED = {
       worker: "word?",
     },
   },
+  file_retry: {
+    when: "a file of the page's own did not load and was asked for again: the page's script (the page loaded again by itself or by the card's button), a part loaded when needed, a stylesheet. recovered: a later try brought it, gave_up: none did, and the page says so, or goes on without a stylesheet. tries: how many there were after the first. A script given up is told by the page itself, as old_browser is, once for each time the card is shown",
+    fields: {
+      what: ["script", "part", "style"],
+      outcome: ["recovered", "gave_up"],
+      tries: "int",
+    },
+  },
   graphics_recovery: {
     when: "after a replay page lost its graphics (error, kind device-lost): recovered when the page that loaded again by itself or by the card's button shows its first picture, gave_up when the card is shown instead; tries: the automatic reloads of the last five minutes in this tab",
     fields: { outcome: ["recovered", "gave_up"], tries: "int" },

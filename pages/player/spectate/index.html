@@ -2,6 +2,11 @@
 <html lang="en" data-site-nav="online">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, viewport-fit=cover">
+<script type="module" data-inline="first">
+  import { PageFiles } from "../../ui/page-files.mjs";
+
+  new PageFiles().watch();
+</script>
 <title>Lobby | Beyond All Reason in the browser</title>
 <link rel="icon" href="../../ui/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../../ui/ui.css">
@@ -65,5 +70,5 @@
   <dialog id="room-view"></dialog>
 </main>
 <script type="module" src="../../ui/old-browser.mjs"></script>
-<script type="module" src="spectate-page.mjs"></script>
+<script type="module" data-entry src="spectate-page.mjs"></script>
 </html>

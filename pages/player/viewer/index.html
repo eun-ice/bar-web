@@ -2,6 +2,11 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, viewport-fit=cover">
+<script type="module" data-inline="first">
+  import { PageFiles } from "../../ui/page-files.mjs";
+
+  new PageFiles().watch();
+</script>
 <title>Beyond All Reason replay, run live | BAR replays</title>
 <link rel="icon" href="../../ui/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="hud.css">
@@ -18,7 +23,7 @@
 </form>
 <button type="button" id="pick" hidden>Choose your BAR data folder</button>
 <script type="module" src="../../ui/old-browser.mjs"></script>
-<script type="module">
+<script type="module" data-entry>
   import { startViewerPage } from "./viewer-page.mjs";
 
   startViewerPage();

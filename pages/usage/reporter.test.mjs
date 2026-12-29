@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fakeEnv, fakePlayer, REPLAY } from "./fake-page.mjs";
+import { toldTries } from "./file-tries.mjs";
 import { frameStall, HEARTBEAT_MS, Reporter } from "./reporter.mjs";
 import { noteCame, noteStep, sampling, track, trackError } from "./track.mjs";
 import { BEACON } from "./web-analytics.mjs";
@@ -58,6 +59,21 @@ test("the opening goes at once, with the page's context", async () => {
   assert.deepEqual(names([batch]), ["start", "entry", "open", "first_picture"]);
   assert.deepEqual(batch.events[1], { name: "entry", nav: "navigate", from: "none" });
   assert.deepEqual(batch.events[3], { name: "first_picture", ms: 950, mbit: 12.3 });
+});
+
+test("files asked for again are told, from before the reporter and since", async () => {
+  const page = fakeEnv();
+  const recovered = (what) => ({ what, outcome: "recovered", tries: 1 });
+  toldTries(page.env.window).push(recovered("script"));
+  new Reporter(page.env, "watch", "0123456789abcdef").send(URL);
+  toldTries(page.env.window).push(recovered("style"));
+  page.tick();
+  const events = (await page.sent()).flatMap((b) => b.events);
+  const retries = events.filter((e) => e.name === "file_retry");
+  assert.deepEqual(
+    retries.map((e) => e.what),
+    ["script", "style"],
+  );
 });
 
 test("a heartbeat says the time watched, where, and the seeks since the last", async () => {

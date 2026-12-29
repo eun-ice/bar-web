@@ -354,7 +354,30 @@ test("a page's data block is no script the policy has to allow", async () => {
   const { page } = await builtSite();
   const headers = parseHeaders(page("_headers"));
   assert.doesNotMatch(page("_headers"), /unsafe-inline|nonce-/);
-  assert.doesNotMatch(headersFor(headers, "/replays")["content-security-policy"] ?? "", /sha256-/);
+  const hashes = inlineScriptHashes(page("replays.html"));
+  const named = (headersFor(headers, "/replays")["content-security-policy"] ?? "").match(
+    /'sha256-/g,
+  );
+  assert.equal(named?.length, hashes.length);
+});
+
+test("every page watches its own files from the first line on, which its policy allows by hash", async () => {
+  const { page } = await builtSite();
+  const headers = parseHeaders(page("_headers"));
+  const pages = { "/replays": "replays.html", "/play": "play.html", "/lobby": "lobby.html" };
+  for (const [path, file] of Object.entries(pages)) {
+    const [first] = moduleScripts(page(file));
+    assert.ok(first?.first, path);
+    assert.ok(page(file).indexOf(first?.tag ?? "") < page(file).indexOf("<link"), path);
+    const policy = headersFor(headers, path)["content-security-policy"] ?? "";
+    assert.ok(policy.includes(inlineScriptHashes(page(file))[0] ?? "none"), path);
+  }
+});
+
+test("each page has one script it cannot start without", async () => {
+  const { page } = await builtSite();
+  for (const file of ["replays.html", "replays/watch.html", "play.html", "room.html"])
+    assert.equal(moduleScripts(page(file)).filter(({ entry }) => entry).length, 1, file);
 });
 
 test("the watch page carries its early fetch, which its policy alone allows by hash", async () => {
@@ -362,9 +385,10 @@ test("the watch page carries its early fetch, which its policy alone allows by h
   const headers = parseHeaders(page("_headers"));
   const policy = (path: string) => headersFor(headers, path)["content-security-policy"] ?? "";
   const hashes = inlineScriptHashes(page("replays/watch.html"));
-  assert.equal(hashes.length, 1);
+  assert.equal(hashes.length, 2);
   for (const path of ["/replays/watch", `/replays/watch/${"0".repeat(32)}`])
-    assert.ok(policy(path).includes(` ${hashes[0]}`), path);
+    assert.ok(policy(path).includes(` ${hashes.join(" ")}`), path);
+  assert.ok(!policy("/play").includes(hashes[1] ?? ""));
   assert.doesNotMatch(policy("/code/player/watch/player-worker-ABCDEFGH.js"), /sha256-/);
 });
 

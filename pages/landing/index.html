@@ -2,6 +2,11 @@
 <html lang="en" data-site-nav="home">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script type="module" data-inline="first">
+  import { PageFiles } from "../ui/page-files.mjs";
+
+  new PageFiles().watch();
+</script>
 <meta name="theme-color" content="#0b0c0e">
 <title>Beyond All Reason in the browser</title>
 <meta name="description" content="Watch recorded games, play a skirmish against AI or a multiplayer game with friends. No install, any device.">
@@ -89,7 +94,7 @@
 <button id="more" type="button" class="button" data-event="button" data-event-item="more" hidden>More</button>
 </div>
 <script type="module" src="../ui/old-browser.mjs"></script>
-<script type="module">
+<script type="module" data-entry>
   import { startReleaseNotice } from "../ui/release-notice.mjs";
   import { startUsage } from "../usage/index.mjs";
   import { landing } from "./landing.mjs";

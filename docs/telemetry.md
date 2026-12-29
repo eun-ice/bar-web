@@ -70,9 +70,13 @@ while this file is out of date: regenerate the tables with
   browser's Do Not Track and Global Privacy Control do not turn them off.
 - **Old browsers.** A browser too old for the pages' bundles cannot run the sender. The script that
   tells its visitor so (`pages/ui/old-browser.mjs`) sends the one event `old_browser` itself
-  (`pages/usage/old-browser-visit.mjs`), once and without retries, with a session id and no visitor
+  (`pages/usage/lone-event.mjs`), once and without retries, with a session id and no visitor
   id, and not when the switch is off. A browser that only lacks a library function may run the sender too:
   its ordinary events then come under a session of their own.
+- **Pages whose script did not load** have no sender either. The script every page carries
+  (`pages/ui/page-files.mjs`) sends the one event `file_retry` with `gave_up` the same way when it
+  shows its card. A try that helped is told by the page that then runs. "SCRIPT failed to load"
+  (`error`, kind `resource`) never tells of the page's own script: the sender is part of it.
 - **Pages.** The landing page, the watch page and the engine pages. The skirmish page and BAR
   online send as page `engine` (the Worker names three pages and holds no list of events; their
   events have their own names, below), and say which they are with `page_kind`: a local skirmish,
@@ -154,6 +158,7 @@ or more, refreshed at most every ten minutes) for the count on a card and the or
 | `converted_open` | waited_s (int), estimate_s (int) | a replay converted on demand became ready while its page waited for it, and opens: the seconds since it was asked for, and how many it was told to take |
 | `slow_link` | mbit (number), need_mbit (number), position (int) | the link is slower than the stream needs |
 | `error` | kind (error | rejection | resource | device-lost | load | worker | engine), class (class?), message (text), stack (stack?), cause (text?), sig (sig), log (log?), state (loading | shown), step (word?), position (int?), since (int), arch (word?), build (word?), tag (word?), path (path?), host (word?), worker (word?) | an error, a refused promise, a resource that failed, a lost graphics device, a worker's error, or a failed load (a skirmish's engine that stopped with an error is one): its class, whole message, stack frames, causes and signature; the engine's last log lines for a load or engine failure; the page's state (loading, shown), the play head and seconds since the page opened, the engine build, and for a load that a file ended, the host it was asked of. Only the first of a signature and at most 10 a page load (3 a minute) are sent so; the rest are counted (error_repeat) |
+| `file_retry` | what (script | part | style), outcome (recovered | gave_up), tries (int) | a file of the page's own did not load and was asked for again: the page's script (the page loaded again by itself or by the card's button), a part loaded when needed, a stylesheet. recovered: a later try brought it, gave_up: none did, and the page says so, or goes on without a stylesheet. tries: how many there were after the first. A script given up is told by the page itself, as old_browser is, once for each time the card is shown |
 | `graphics_recovery` | outcome (recovered | gave_up), tries (int) | after a replay page lost its graphics (error, kind device-lost): recovered when the page that loaded again by itself or by the card's button shows its first picture, gave_up when the card is shown instead; tries: the automatic reloads of the last five minutes in this tab |
 | `blocked` | what (web_analytics) | a script of another site the page adds did not load, most likely refused by a blocker (Cloudflare Web Analytics' beacon: its visit counts leave this visitor out); once per page load |
 | `error_repeat` | sig (sig), kind (error | rejection | resource | device-lost | load | worker | engine), count (int), first (int), last (int) | errors not sent in full since the last batch (a repeat of a signature, or past the caps): how many, first and last seen (seconds since the page opened) |

@@ -19,6 +19,7 @@ import {
   replayIdOf,
   round,
 } from "./events.mjs";
+import { toldTries } from "./file-tries.mjs";
 import { FrameMeter, meterFrames } from "./frame-meter.mjs";
 import { claimLost, LoadMark } from "./load-mark.mjs";
 import { Outbox } from "./outbox.mjs";
@@ -309,6 +310,7 @@ export class Reporter {
     this.delivery.resendStored();
     this.add("start", viewportOf(env.window));
     this.addEntry();
+    this.addFileTries();
     this.watchTurns();
     claimLost(env, (fields) => this.tellLost(fields));
     const timer = env.setInterval(() => this.heartbeat(false), HEARTBEAT_MS);
@@ -382,6 +384,11 @@ export class Reporter {
     this.add("back", { away });
   }
 
+  // Files asked for again, before this reporter was there or since the last heartbeat.
+  addFileTries() {
+    for (const tries of toldTries(this.env.window).splice(0)) this.add("file_retry", tries);
+  }
+
   heartbeat(hidden) {
     const watched = this.player ? this.watchEvent(hidden) : null;
     const something = watched && (watched.seconds > 0 || watched.seeks > 0);
@@ -389,6 +396,7 @@ export class Reporter {
     this.perf();
     runSamples();
     this.zoom();
+    this.addFileTries();
     this.errors.flushRepeats();
     this.flush();
   }
