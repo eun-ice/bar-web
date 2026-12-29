@@ -24,6 +24,7 @@ import {
   writeAtOnce,
   writeInParts,
 } from "../backend/textures.ts";
+import { UploadPace } from "../backend/upload-pace.ts";
 
 export class GroundGpu {
   readonly uniforms: GPUBuffer;
@@ -33,7 +34,8 @@ export class GroundGpu {
   specularView!: GPUTextureView;
   private readonly device: GPUDevice;
   private readonly block = new GroundBlock();
-  private readonly prepared = new WeakMap<GroundTextures, Upload[]>(); // for set to take
+  private readonly prepared = new WeakMap<GroundTextures, GPUTexture[]>(); // for set to take
+  private readonly pace = new UploadPace();
   private on = true;
   bytes = 0;
 
@@ -53,19 +55,20 @@ export class GroundGpu {
 
   /** Brings the textures over ahead of their set, without a long stop. */
   async prepare(ground: GroundTextures): Promise<void> {
-    const uploads = groundUploads(this.device, ground);
-    for (const upload of uploads) await writeInParts(this.device, upload);
-    this.prepared.set(ground, uploads);
+    const textures = [];
+    for (const upload of groundUploads(this.device, ground)) {
+      textures.push(await writeInParts(this.device, upload, this.pace));
+    }
+    this.prepared.set(ground, textures);
   }
 
   // The old textures go only once the new ones are made: a texture that fails
   // to upload leaves the ground as it was, not bound to destroyed textures.
   set(ground: GroundTextures | null): void {
     const old = this.textures;
-    const uploads = (ground && this.prepared.get(ground)) ?? groundUploads(this.device, ground);
-    const [tiles, distribution, normals, blend, specular] = uploads.map(
-      writeAtOnce,
-    ) as FiveTextures;
+    const made =
+      (ground && this.prepared.get(ground)) ?? groundUploads(this.device, ground).map(writeAtOnce);
+    const [tiles, distribution, normals, blend, specular] = made as FiveTextures;
     this.textures = [tiles, distribution, normals, blend, specular];
     for (const t of old) t.destroy();
     this.specularView = specular.createView();
@@ -125,24 +128,26 @@ function tileUpload(device: GPUDevice, tiles: TileArray): Upload {
 }
 
 // A level's pages follow each other in its bytes.
-function* tileWrites(queue: GPUQueue, texture: GPUTexture, tiles: TileArray): Generator<number> {
+function tileWrites(queue: GPUQueue, texture: GPUTexture, tiles: TileArray): Upload["writes"] {
   const { format, size } = tileShape(tiles);
   const block = blockOf(format);
-  for (const [mipLevel, data] of tiles.levels.entries()) {
-    const texels = Math.max(1, size >> mipLevel);
-    const extent = copyExtent(format, { width: texels, height: texels });
-    const bytesPerRow = (extent[0] / block.width) * block.bytes;
-    const rowsPerImage = extent[1] / block.height;
-    const pageBytes = bytesPerRow * rowsPerImage;
-    for (let page = 0; page < tiles.pagesX * tiles.pagesZ; page++) {
-      const level = {
-        data: data.subarray(page * pageBytes, (page + 1) * pageBytes),
-        bytesPerRow,
-        rowsPerImage,
-      };
-      yield* levelWrites(queue, { texture, mipLevel }, page, level, extent);
+  return function* (pace) {
+    for (const [mipLevel, data] of tiles.levels.entries()) {
+      const texels = Math.max(1, size >> mipLevel);
+      const extent = copyExtent(format, { width: texels, height: texels });
+      const bytesPerRow = (extent[0] / block.width) * block.bytes;
+      const rowsPerImage = extent[1] / block.height;
+      const pageBytes = bytesPerRow * rowsPerImage;
+      for (let page = 0; page < tiles.pagesX * tiles.pagesZ; page++) {
+        const level = {
+          data: data.subarray(page * pageBytes, (page + 1) * pageBytes),
+          bytesPerRow,
+          rowsPerImage,
+        };
+        yield* levelWrites(queue, { texture, mipLevel }, page, level, extent)(pace);
+      }
     }
-  }
+  };
 }
 
 // A white 1x1 texture with `layers` layers.
@@ -159,5 +164,5 @@ function placeholder(device: GPUDevice, layers = 1): Upload {
       {},
       [1, 1, 1],
     );
-  return { texture, writes: [] };
+  return { texture, writes: () => [] };
 }

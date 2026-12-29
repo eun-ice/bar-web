@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TextureData } from "../../../scene/dist/index.js";
-import { PART_BYTES, textureUpload, writeInParts } from "./textures.ts";
+import { textureUpload, writeInParts } from "./textures.ts";
+import { PART_BYTES, UploadPace } from "./upload-pace.ts";
 
 Object.assign(globalThis, { GPUTextureUsage: { TEXTURE_BINDING: 4, COPY_DST: 2 } });
 
@@ -20,7 +21,7 @@ async function uploaded(...layers: [TextureData, ...TextureData[]]): Promise<str
     done.push(`${to.origin[2]}: ${to.origin[1]}+${size[1]}`);
   const queue = { writeTexture, onSubmittedWorkDone: async () => void done.push("wait") };
   const device = { createTexture: () => ({}), queue } as unknown as GPUDevice;
-  await writeInParts(device, textureUpload(device, ...layers));
+  await writeInParts(device, textureUpload(device, ...layers), new UploadPace());
   return done;
 }
 
