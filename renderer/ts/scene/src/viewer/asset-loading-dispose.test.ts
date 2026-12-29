@@ -34,3 +34,13 @@ test("models still loading when it is disposed reach nothing", () => {
   use(guarded);
   assert.deepEqual(calls, []);
 });
+
+test("a texture is brought over ahead only while the backend is there", async () => {
+  const asked: boolean[] = [];
+  const { sink } = recordingSink();
+  for (const disposed of [false, true]) {
+    const prepareTexture = async () => void asked.push(disposed);
+    await modelsUntil({ ...sink, prepareTexture }, () => disposed).prepareTexture?.({} as never);
+  }
+  assert.deepEqual(asked, [false]);
+});

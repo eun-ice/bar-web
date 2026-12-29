@@ -66,6 +66,8 @@ export interface ModelSink {
    * it cannot be. Absent: they can be at once.
    */
   ready?(): Promise<void>;
+  /** Brings a texture over ahead of its setTexture, without a long stop. Absent: setTexture does. */
+  prepareTexture?(texture: TextureData): Promise<void>;
   /** The texture named `key` from now on, in every material that names it (made before too). */
   setTexture(key: string, texture: TextureData): void;
   material(
@@ -577,9 +579,12 @@ export class ModelLoader {
   ): Promise<true> {
     const started = now();
     const texture = await this.assets.parseTexture(found.bytes, found.path);
+    this.stats.parseMs += now() - started;
+    await this.sink.prepareTexture?.(texture);
+    const uploaded = now();
     if (whole) this.whole.add(key);
     if (whole || !this.whole.has(key)) this.sink.setTexture(key, texture);
-    this.stats.parseMs += now() - started;
+    this.stats.parseMs += now() - uploaded;
     return true;
   }
 

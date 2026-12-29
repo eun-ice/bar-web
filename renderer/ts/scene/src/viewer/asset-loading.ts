@@ -78,6 +78,9 @@ export const DEFAULT_LOAD_BYTES_PER_FRAME = 2 << 20;
 export function modelsUntil(models: ModelSink, disposed: () => boolean): ModelSink {
   return {
     ready: async () => models.ready?.(),
+    prepareTexture: async (texture) => {
+      if (!disposed()) await models.prepareTexture?.(texture);
+    },
     setTexture: (key, texture) => {
       if (!disposed()) models.setTexture(key, texture);
     },

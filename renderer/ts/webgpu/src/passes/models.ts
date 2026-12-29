@@ -20,7 +20,7 @@ import {
   textureBytes,
 } from "../../../scene/dist/index.js";
 import { gpuBuffer } from "../backend/buffers.ts";
-import { linearSampler, uploadTexture } from "../backend/textures.ts";
+import { linearSampler, uploadInParts, uploadTexture } from "../backend/textures.ts";
 import { MODEL_SHADER } from "../shaders/wgsl.ts";
 import { type MaterialKey, materialsNaming } from "./material-keys.ts";
 import type { PipelineSpec } from "./pipeline.ts";
@@ -32,6 +32,9 @@ const MISSING_TEX1 = solidTexture([255, 0, 0, 255]);
 const MISSING_TEX2 = solidTexture([0, 0, 0, 255]);
 // No normal map: the surface's own normal (tangent space up).
 const FLAT_NORMALS = solidTexture([128, 128, 255, 255]);
+
+// From here on a texture is uploaded over several frames.
+const LARGE_TEXTURE = 4 << 20;
 
 const MODEL_VERTEX_LAYOUT: GPUVertexBufferLayout = {
   arrayStride: MESH_VERTEX_FLOATS * 4,
@@ -199,6 +202,7 @@ export class UnitModels implements LevelSink {
     string,
     { texture: GPUTexture; bytes: number; holes: boolean }
   >();
+  private readonly prepared = new WeakMap<TextureData, GPUTexture>(); // for setTexture to take
   private readonly materials: GPUBindGroup[] = [];
   private readonly materialKeys: MaterialKey[] = [];
   private readonly materialIds = new Map<string, number>();
@@ -230,13 +234,19 @@ export class UnitModels implements LevelSink {
     ];
   }
 
+  // A large texture comes over several frames; setTexture then takes it.
+  async prepareTexture(texture: TextureData): Promise<void> {
+    if (textureBytes(texture) < LARGE_TEXTURE) return;
+    this.prepared.set(texture, await uploadInParts(this.device, texture));
+  }
+
   // A texture set takes the place of the stand-in, or of the one set before (the file after its
   // preview), in every material that names it.
   setTexture(key: string, texture: TextureData): void {
     const old = this.textures.get(key);
     const bytes = textureBytes(texture);
     this.textures.set(key, {
-      texture: uploadTexture(this.device, texture),
+      texture: this.prepared.get(texture) ?? uploadTexture(this.device, texture),
       bytes,
       holes: hasHoles(texture),
     });
