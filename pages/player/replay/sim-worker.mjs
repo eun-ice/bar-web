@@ -812,6 +812,9 @@ async function freshStart(manifest, request) {
   return orLoad(found, () => runInputs(manifest, request));
 }
 
+// Whether all of a snapshot is there as the start is pressed: the game is then there in a moment.
+const snapshotThere = ({ setup }) => Boolean(setup && contentAhead?.brought(setup)?.beside.whole());
+
 // What was brought ahead, else what the run brings itself.
 function startOf(manifest, request) {
   const fresh = () => freshStart(manifest, request);
@@ -896,6 +899,7 @@ async function run(asked) {
   const timings = { started: performance.now() };
   const arch = archOf(request);
   outbox.release();
+  postMessage({ snapshotThere: snapshotThere(request) });
   const splat = await requireSplatFix(arch);
   const manifest = await retried(() => manifestOf(request));
   log(`[engine] ${arch} build`);

@@ -78,3 +78,18 @@ test("another choice on the card ends the download", () => {
   card.abort();
   assert.equal(ended(), true);
 });
+
+test("it is whole once a usable one has come", async () => {
+  const { beside, answer } = download({ share: 0.9 });
+  assert.equal(beside.whole(), false);
+  answer.resolve(FOUND);
+  await turn();
+  assert.equal(beside.whole(), true);
+});
+
+test("none found, or one that was refused, is not a whole one", async () => {
+  const { beside, answer } = download();
+  answer.resolve({ snapshot: null, refused: true });
+  await turn();
+  assert.equal(beside.whole(), false);
+});

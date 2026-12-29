@@ -100,6 +100,10 @@ export function watchWorker(worker, run) {
   run.mapStored = new Promise((resolve) => {
     mapStored = resolve;
   });
+  let snapshotThere;
+  run.snapshotThere = new Promise((resolve) => {
+    snapshotThere = resolve;
+  });
   worker.onmessage = ({ data }) => {
     if (data.log) run.log.push(...data.log);
     if (data.log) run.onLog?.(data.log);
@@ -111,6 +115,7 @@ export function watchWorker(worker, run) {
     if (data.phase) run.phases.push({ phase: data.phase, atMs: pageMs(data.at) });
     if (data.mark) run.phases.push({ phase: data.mark, atMs: pageMs(data.at) });
     if (data.mapStored) mapStored();
+    if (data.snapshotThere !== undefined) snapshotThere(data.snapshotThere);
     if (data.barConfig) run.barConfig?.(data.barConfig);
     if (data.waitingFor !== undefined) run.engineWatch?.waitingFor(data.waitingFor);
     if (data.gameSocketClosed) run.live?.socketClosed();

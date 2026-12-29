@@ -3,6 +3,7 @@
 //     signals.map ends what serves any choice of the map, signals.choice what serves this one alone
 //   ahead.bring(setup)   the card's choice now
 //   ahead.take(setup)    the start's: what was brought for it, or is on its way
+//   ahead.brought(setup) what is there for it already, or null
 // Another map ends the downloads of the last. The same map with other packs (a side of Legion) goes
 // on after them, and finds nearly all of it there.
 
@@ -13,7 +14,7 @@ import { packGroupsFor } from "./start-packs.mjs";
 const keyOf = (setup) => JSON.stringify([packGroupsFor(setup), bakedSetup(setup)]);
 
 export function createContentAhead(load) {
-  let current = null; // {map, key, control, choice, inputs}
+  let current = null; // {map, key, control, choice, inputs, brought: what inputs came to}
   const bring = (setup) => {
     const key = keyOf(setup);
     if (current?.key === key) return;
@@ -25,11 +26,18 @@ export function createContentAhead(load) {
     const control = last?.control ?? new AbortController();
     const before = last ? last.inputs.catch(() => {}) : Promise.resolve();
     const inputs = before.then(() => load(setup, { map: control.signal, choice: choice.signal }));
-    inputs.catch(() => {}); // told only to whoever takes it
-    current = { map, key, control, choice, inputs };
+    const mine = { map, key, control, choice, inputs, brought: null };
+    inputs.then(
+      (answer) => {
+        mine.brought = answer;
+      },
+      () => {}, // told only to whoever takes it
+    );
+    current = mine;
   };
   return {
     bring,
+    brought: (setup) => (current?.key === keyOf(setup) ? current.brought : null),
     take(setup) {
       bring(setup);
       return current.inputs;

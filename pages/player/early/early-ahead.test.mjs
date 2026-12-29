@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FIXED_SETUP } from "../skirmish/setup.mjs";
-import { createEarlyAhead } from "./early-ahead.mjs";
+import { createEarlyAhead, unlessResumed } from "./early-ahead.mjs";
 
 const other = { ...FIXED_SETUP, game: "another game" };
 
@@ -48,4 +48,10 @@ test("a setup that shows no early map brings none", async () => {
   const { asked, ahead } = counting();
   await ahead.bring({ ...FIXED_SETUP, scenario: {} });
   assert.deepEqual(asked, []);
+});
+
+test("a start with a whole snapshot shows no early map, any other does", async () => {
+  const read = async () => "map";
+  assert.equal(await unlessResumed(read, Promise.resolve(true))(FIXED_SETUP), null);
+  assert.equal(await unlessResumed(read, Promise.resolve(false))(FIXED_SETUP), "map");
 });

@@ -16,6 +16,7 @@ import { startOfBarConfig, watchBarConfig } from "../barui/bar-config.mjs";
 import { startQuality } from "../barui/option-settings.mjs";
 import { resetPageSettings } from "../barui/reset-settings.mjs";
 import { mirrorToWindow } from "../barui/window-mirror.mjs";
+import { unlessResumed } from "../early/early-ahead.mjs";
 import { isEarlySetup } from "../early/early-answers.mjs";
 import { beginEarly, withEarly } from "../early/early-run.mjs";
 import { createDataSource } from "../features/data-source.mjs";
@@ -426,7 +427,7 @@ function earlyMapOf(run, { hostRoom, net, setup, readEarly }, options) {
   const lastMs = loadMemory(browserStorage(), location.pathname).last();
   const quality = startQuality(run.barStart.config, presetNow());
   const told = {
-    read: readEarly,
+    read: unlessResumed(readEarly, run.snapshotThere),
     onShown: () => trackEarlyMap(),
     onHandedOver: (choice) => trackHandedOver(choice),
   };

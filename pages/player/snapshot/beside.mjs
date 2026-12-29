@@ -3,6 +3,7 @@
 // longer than WAIT_MS, so a slow link costs a start next to nothing.
 //   const beside = snapshotBeside(bring, signal);   bring({signal, onRead}) -> Promise of found
 //   await beside.taken()   found, or NOTHING_FOUND, and the download ends
+//   beside.whole()         whether all of a usable one is there now
 
 // found: {snapshot: {memory, state} or null, refused: there was one, but it was not usable, inputs:
 // the files of a start from it}.
@@ -41,6 +42,7 @@ export function snapshotBeside(
   );
   const nearlyThere = () => restMs(share, now() - began) <= WAIT_MS;
   return {
+    whole: () => Boolean(found?.snapshot),
     async taken() {
       if (!found && nearlyThere()) await Promise.race([coming, wait(WAIT_MS)]);
       if (!found) end();

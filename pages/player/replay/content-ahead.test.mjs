@@ -71,3 +71,15 @@ test("another opponent ends the snapshot's download, as it is of one game alone"
   const { choice, map } = loads[0].signals;
   assert.deepEqual([choice.aborted, map.aborted], [true, false]);
 });
+
+test("what was brought is there once it has come, for its setup alone", async () => {
+  const { loads, ahead } = recordedLoads();
+  assert.equal(ahead.brought(FIXED_SETUP), null);
+  ahead.bring(FIXED_SETUP);
+  await turn();
+  assert.equal(ahead.brought(FIXED_SETUP), null);
+  loads[0].resolve("inputs");
+  await turn();
+  assert.equal(ahead.brought(FIXED_SETUP), "inputs");
+  assert.equal(ahead.brought(other), null);
+});
