@@ -139,8 +139,7 @@ A skirmish of the default setup, started from the setup card, goes on from a sna
 **When to make them.** After a change of the light engine's package, of `PINNED_GAME`, or of what the page hands the engine for the default setup (start script, settings, arguments), before the site with the change is deployed:
 
 ```sh
-scripts/browser-replay.sh --skirmish --site-only --headless WORK    # WASM_BUILD_DIR and WASM32_BUILD_DIR: the package's builds
-scripts/browser-test.sh --make-snapshots WORK/site ENGINE-PACKAGE   # both widths, into WORK/site/content/snapshots
+scripts/make-snapshots.sh ENGINE-PACKAGE WORK   # both widths, about 6 minutes, into WORK/site/content/snapshots
 ```
 
 Each snapshot is tried in a second page before the tool ends. The hosting's `ops snapshots` uploads the folder and `ops undo-snapshots` takes the indexes out. A new game version on the data host needs none: only the pinned version, which the default setup names, has a snapshot.
