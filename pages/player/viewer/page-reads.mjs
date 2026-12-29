@@ -33,8 +33,17 @@ export function pageReads(viewer, gameFiles, { mapStored = Promise.resolve() } =
   if (!gameFiles) return { read: engineRead, readModel: engineRead, stats: null, atOnce: 1 };
   const files = gameFileReader(gameFiles);
   const read = (path, options) => patiently(() => files.read(path, options));
-  const readModel = (path) => patiently(() => files.readNow(path));
-  const preview = (path) => files.readNow(previewName(path)).catch(() => null);
+  const previewed = new Set(); // textures whose preview is there to be drawn
+  const preview = async (path) => {
+    const bytes = await files.readNow(previewName(path)).catch(() => null);
+    if (bytes) previewed.add(path);
+    return bytes;
+  };
+  // The whole of such a texture is large and shows little more: the map goes before it.
+  const readModel = async (path) => {
+    if (previewed.has(path)) await mapStored;
+    return patiently(() => files.readNow(path));
+  };
   return {
     read: firstFound(read, engineRead),
     readModel: firstFound(readModel, readOnceStored(viewer, mapStored)),

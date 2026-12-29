@@ -33,21 +33,43 @@ test("a texture and its preview are read from the helper, a map's file from the 
   reads.close();
 });
 
-test("a model of the map's own fails until the map is stored, then it is asked for again", async () => {
-  let storeMap;
+// A map that is there once store() is called.
+function comingMap() {
+  let store;
   const mapStored = new Promise((resolve) => {
-    storeMap = resolve;
+    store = resolve;
   });
+  return { mapStored, store };
+}
+
+test("a model of the map's own fails until the map is stored, then it is asked for again", async () => {
+  const { mapStored, store } = comingMap();
   let retries = 0;
   const page = { ...viewer, retryLost: () => retries++ };
   const reads = readsOf({ [TEXTURE]: "whole" }, { page, mapStored });
   await assert.rejects(reads.readModel("objects3d/rock.s3o"), /not there yet/);
   assert.equal(text(await reads.readModel(TEXTURE)), "whole");
   assert.equal(retries, 0);
-  storeMap();
+  store();
   await mapStored;
   assert.equal(retries, 1);
   assert.equal(await reads.readModel("objects3d/rock.s3o"), "the engine's objects3d/rock.s3o");
+  reads.close();
+});
+
+test("a whole texture waits for the map only where its preview is there", async () => {
+  const { mapStored, store } = comingMap();
+  const order = [];
+  const contents = { [TEXTURE]: "whole", [previewName(TEXTURE)]: "small" };
+  const reads = readsOf(contents, { mapStored });
+  assert.equal(text(await reads.readModel(TEXTURE)), "whole");
+  await reads.preview(TEXTURE);
+  const whole = reads.readModel(TEXTURE).then(() => order.push("texture"));
+  await reads.read(TEXTURE); // as long as the texture would take
+  order.push("map");
+  store();
+  await whole;
+  assert.deepEqual(order, ["map", "texture"]);
   reads.close();
 });
 
