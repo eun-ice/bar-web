@@ -36,8 +36,8 @@ function host(pack = WHOLE) {
 }
 
 const sync = (dir, manifest, { fetchFn }) => syncEngineFiles(dir, manifest, ENTRIES, { fetchFn });
-const textsOf = async ({ openFiles }) =>
-  Promise.all((await openFiles()).map((file) => file.text()));
+const textOf = (file) => file.slice(0, file.size).text();
+const textsOf = async ({ openFiles }) => Promise.all((await openFiles()).map(textOf));
 
 test("a first visit asks for the pack alone, and has every file", async () => {
   const served = host();
@@ -46,10 +46,9 @@ test("a first visit asks for the pack alone, and has every file", async () => {
   assert.deepEqual(await textsOf(files), Object.values(TEXTS));
 });
 
-test("a file of the pack has its own name and is read on its own", async () => {
+test("a file of the pack is read on its own", async () => {
   const { inPack } = await sync(fakeDirectory("member"), MANIFEST, host());
-  const file = inPack(ENTRIES[0]);
-  assert.deepEqual([file.name, await file.text()], ["a.sdz", "first"]);
+  assert.equal(await textOf(inPack(ENTRIES[0])), "first");
 });
 
 test("a stored pack is not asked for again, and nothing is lacking", async () => {

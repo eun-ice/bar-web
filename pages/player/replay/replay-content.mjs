@@ -196,7 +196,7 @@ export async function gameCache(md5, sdpFiles, fileAt, map = null) {
   const modinfo = sdpFiles.find((f) => f.name.toLowerCase() === MODINFO);
   const file = modinfo && fileAt(poolPath(modinfo.md5));
   if (!file) throw new Error(`the game's ${MODINFO} is not loaded`);
-  const text = new TextDecoder().decode(await poolContent(file));
+  const text = new TextDecoder().decode(await poolContent(file.slice(0, file.size)));
   return packageCache({ sdpName: `${md5}.sdp`, modinfo: text, map });
 }
 

@@ -5,7 +5,7 @@
 
 import { cacheEntries } from "./mounts.mjs";
 import { openCached, sortEntries, syncFiles } from "./opfs-cache.mjs";
-import { memberFile } from "./pack-store.mjs";
+import { memberPart } from "./pack-store.mjs";
 
 // One file in so many tells whether the single files are stored: each costs a look.
 const LOOKED_AT = 16;
@@ -58,8 +58,7 @@ async function fromPack(dir, { mounts, pack }, options) {
     const download = await syncFiles(dir, [whole], { ...options, limits: PACK_LIMITS });
     const [file] = await openCached(dir, [whole]);
     const places = packPlaces(entries);
-    const open = (entry) =>
-      memberFile(file, pack.stamp, places.get(entry.path), entry.path.split("/").pop());
+    const open = (entry) => memberPart(file, pack.stamp, places.get(entry.path));
     return { download, open };
   } catch (error) {
     options.onNote?.(`the engine's files come singly: ${error?.message ?? error}`);

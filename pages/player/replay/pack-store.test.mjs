@@ -116,6 +116,24 @@ test("a file a pack gives knows its place in the pack", async () => {
   assert.equal(await textOf(place.pack.slice(place.offset, place.offset + 5)), "three");
 });
 
+test("a part of a pack is read as the file it is, never beyond its end", async () => {
+  const dir = fakeDirectory();
+  const index = createPackIndex(dir);
+  const writer = createPackWriter(dir, index);
+  for (const [md5, text] of [
+    ["aa11", "one"],
+    ["bb22", "three"],
+    ["cc33", "four"],
+  ])
+    writer.add(member(md5, text), member(md5, text).bytes);
+  await writer.flush();
+  const part = await index.part(index.find("bb22"));
+  assert.equal(part.size, 5);
+  assert.equal(await textOf(part.slice()), "three");
+  assert.equal(await textOf(part.slice(2, 100)), "ree");
+  assert.equal(packPlace(part).offset, 3);
+});
+
 test("a file not from a pack has no place", () => {
   assert.equal(packPlace(new File(["x"], "x")), null);
 });

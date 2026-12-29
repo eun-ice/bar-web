@@ -15,7 +15,7 @@ export const PACK_BYTES = 8 * 2 ** 20;
 // Where a File that a pack gave lies in its pack. Reading the pack itself costs one round trip to
 // the browser for many neighbouring files, a Blob made of the members' Files one for each
 // (engine-fs.mjs cacheReads).
-const places = new WeakMap(); // member File -> {id, pack, offset}
+const places = new WeakMap(); // member -> {id, pack, offset}
 export const packPlace = (file) => places.get(file) ?? null;
 
 // The member at {offset, length} of the stored pack `pack`, a File, as a File of its own.
@@ -24,6 +24,17 @@ export function memberFile(pack, id, { offset, length }, name) {
   const file = new File([bytes], name, { lastModified: pack.lastModified });
   places.set(file, { id, pack, offset });
   return file;
+}
+
+// The same member for the engine's mounts, which use a file's size and slice() alone: a File costs a
+// message to the browser's own process, and a start mounts thousands.
+export function memberPart(pack, id, { offset, length }) {
+  const part = {
+    size: length,
+    slice: (from = 0, to = length) => pack.slice(offset + from, offset + Math.min(to, length)),
+  };
+  places.set(part, { id, pack, offset });
+  return part;
 }
 
 export const packable = (entry) => entry.md5 !== undefined && entry.path.startsWith("pool/");
@@ -82,6 +93,16 @@ export function createPackIndex(dir) {
     byMd5.clear();
     for (const [id, members] of known) index(id, members);
   };
+  const packFile = (id) => {
+    if (!files.has(id)) {
+      const loading = packs()
+        .then((at) => at.getFileHandle(id + PACK))
+        .then((handle) => handle.getFile());
+      loading.catch(() => files.delete(id));
+      files.set(id, loading);
+    }
+    return files.get(id);
+  };
   return {
     async refresh() {
       const at = await packs();
@@ -100,16 +121,8 @@ export function createPackIndex(dir) {
     learn,
     has: (id) => known.has(id),
     find: (md5) => byMd5.get(md5) ?? null,
-    async file(member, name) {
-      if (!files.has(member.id)) {
-        const loading = packs()
-          .then((at) => at.getFileHandle(member.id + PACK))
-          .then((handle) => handle.getFile());
-        loading.catch(() => files.delete(member.id));
-        files.set(member.id, loading);
-      }
-      return memberFile(await files.get(member.id), member.id, member, name);
-    },
+    file: async (member, name) => memberFile(await packFile(member.id), member.id, member, name),
+    part: async (member) => memberPart(await packFile(member.id), member.id, member),
     paths: () => new Set([...byMd5.values()].map((m) => m.path)),
   };
 }

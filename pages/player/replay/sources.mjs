@@ -1,5 +1,5 @@
-// Where game content comes from: files(entries) -> the File of each entry, by path in a BAR data
-// folder's layout. An entry is {path, stamp?, query?}: the stamp says when a cached copy is still
+// Where game content comes from: files(entries) -> the File of each entry (of a pool file its size and
+// slice() at least, as the engine's mounts need it), by path in a BAR data folder's layout. An entry is {path, stamp?, query?}: the stamp says when a cached copy is still
 // good (none for an index that changes, such as versions.gz); the query is a hint for a
 // pass-through (a map's name).
 
@@ -79,7 +79,7 @@ export function httpSource(base, cacheDir, { partFn = fetchPart, ...syncOptions 
     async files(entries) {
       const downloads = entries.map((e) => ({ ...e, url: entryUrl(base, e) }));
       const download = await syncFiles(cacheDir, downloads, syncOptions);
-      const files = await openCached(cacheDir, entries);
+      const files = await openCached(cacheDir, entries, { parts: true });
       addStats(stats, download, files);
       return files;
     },

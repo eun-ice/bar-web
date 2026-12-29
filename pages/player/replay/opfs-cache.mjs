@@ -649,8 +649,9 @@ export async function openFiles(dir, entries, concurrency = 64) {
   );
 }
 
-// A pool file comes from its pack, or from `writer`'s memory before the pack is written.
-export async function openCached(dir, entries, { concurrency = 64, writer } = {}) {
+// A pool file comes from its pack, or from `writer`'s memory before the pack is written. `parts`: as
+// the engine's mounts need it (pack-store.mjs memberPart), not as a File.
+export async function openCached(dir, entries, { concurrency = 64, writer, parts = false } = {}) {
   const packs = await packsOf(dir);
   const open = async (entry) => {
     const name = entry.path.split("/").pop();
@@ -659,7 +660,7 @@ export async function openCached(dir, entries, { concurrency = 64, writer } = {}
     const pending = packable(entry) && writer?.pending(entry.md5);
     if (pending) return new File([pending], name);
     const member = packable(entry) && packs.find(entry.md5);
-    if (member) return packs.file(member, name);
+    if (member) return parts ? packs.part(member) : packs.file(member, name);
     const at = await place(dir, entry);
     return (await fileHandle(at.base, at.path, false)).getFile();
   };

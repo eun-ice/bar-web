@@ -615,6 +615,12 @@ async function startFallbackHelper(
 const luaUIModeOf = (request) =>
   request.play && request.luaUI !== "barui" ? "whitelist" : request.luaUI;
 
+// Of the files the engine may open, those that it has not got.
+function notMounted(entries, blobs) {
+  const mounted = new Set(blobs.map(({ name }) => name));
+  return [...entries.values()].filter((e) => isFetched(e.name) && !mounted.has(e.path));
+}
+
 const withUrls = (entries, base) =>
   new Map(Array.from(entries, ([key, e]) => [key, { ...e, url: entryUrl(base, e) }]));
 
@@ -954,7 +960,7 @@ async function run(asked) {
         (path) => path === inputs.lazyMap?.entry.path && mapStored(),
         request.source,
         // checked while the engine loads: LuaUI's few reads would wait for it
-        snapshot ? [] : [...inputs.fallback.values()].filter((e) => isFetched(e.name)),
+        snapshot ? [] : notMounted(inputs.fallback, files.mounts[CONTENT_MOUNT]),
       )
     : null;
   mark("helper");
