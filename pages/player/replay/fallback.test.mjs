@@ -24,7 +24,7 @@ function fakeModule() {
       },
     },
     createNode(parent, name, mode, _dev, contents) {
-      const node = { name, path: `${parent.path}/${name}`, children: {}, mode, contents };
+      const node = { name, parent, path: `${parent.path}/${name}`, children: {}, mode, contents };
       parent.children[name] = node;
       created.push(node.path);
       return node;
@@ -125,4 +125,22 @@ test("a file not stored yet is asked of the helper", () => {
   const setup = install({ stored: () => null, readBlob: () => new Uint8Array([7]) });
   lookUpFile(setup);
   assert.deepEqual(setup.calls, [entry.path]);
+});
+
+test("once released, the stand-ins are gone and a lookup fetches the file", () => {
+  const { module, root } = fakeModule();
+  const destroyed = [];
+  module.FS.destroyNode = (node) => destroyed.push(node.name);
+  const fallback = installFallback(module, {
+    entries: new Map([[MD5, entry]]),
+    fetchFile: () => new Uint8Array(5),
+    standIn: () => ({ size: 9 }),
+  });
+  const lookup = module.WORKERFS.node_ops.lookup;
+  const dir = lookup(lookup(root, "pool"), "ab");
+  assert.equal(lookup(dir, NAME).contents.size, 9);
+  fallback.release();
+  assert.deepEqual(destroyed, [NAME]);
+  assert.equal(lookup(dir, NAME).contents.size, 5);
+  assert.equal(fallback.report().standIns.length, 1);
 });

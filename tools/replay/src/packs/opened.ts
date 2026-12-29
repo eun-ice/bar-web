@@ -67,7 +67,7 @@ async function answerOf(file: GameFile): Promise<Uint8Array | null> {
   if (file.name.toLowerCase() === "luaui.lua")
     return gzipSync(stubOfSize(file.size, luaUI.entry) as string);
   const image = isTexture(file.name) ? standIn(file.name, file.size) : null;
-  return image && new Uint8Array(await image.arrayBuffer());
+  return image && new Uint8Array(await image.slice(0, image.size).arrayBuffer());
 }
 
 /** The content folder the traced engine reads: links to `run.content`, the textures replaced. */

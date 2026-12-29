@@ -20,14 +20,20 @@ const ONE_PIXEL = {
 };
 ONE_PIXEL[".jpeg"] = ONE_PIXEL[".jpg"];
 
-const ZEROS = new Uint8Array(1 << 20);
 const extension = (name) => /\.[^./]*$/.exec(name.toLowerCase())?.[0] ?? "";
 const decode = (base64) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
 
-// `size` zero bytes as Blob parts.
-function zeros(size) {
-  const parts = Array(Math.floor(size / ZEROS.length)).fill(ZEROS);
-  return [...parts, ZEROS.subarray(0, size % ZEROS.length)];
+// `head` followed by zeros up to `size`, as far as a mount reads a Blob. The zeros are made for each
+// slice: as a Blob they would take the memory of every texture's full size.
+function padded(head, size) {
+  return {
+    size,
+    slice(start, end) {
+      const part = new Uint8Array(Math.max(0, Math.min(end, size) - start));
+      part.set(head.subarray(start, end));
+      return new Blob([part]);
+    },
+  };
 }
 
 // The 1x1 image of the type of `name` alone (no padding), or null when there is none.
@@ -41,5 +47,5 @@ export function standInImage(name) {
 export function standIn(name, size) {
   const head = standInImage(name);
   if (!head) return null;
-  return head.length > size ? null : new Blob([head, ...zeros(size - head.length)]);
+  return head.length > size ? null : padded(head, size);
 }

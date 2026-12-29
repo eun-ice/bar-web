@@ -24,8 +24,8 @@ function storedBytes(blob, read) {
   }
 }
 
-// entries: Map(md5 -> pool entry). fetchFile(entry) blocks. standIn(entry) -> a Blob to answer
-// with at once (stand-in.mjs), until release() drops them so a later lookup fetches the real file.
+// entries: Map(md5 -> pool entry). fetchFile(entry) blocks. standIn(entry) -> what answers
+// at once (stand-in.mjs), until release() drops them so a later lookup fetches the real file.
 // stored(entry) -> the Blob the helper already stored for it, read here at once instead of
 // asking the helper (one blocking round trip a file); readBlob reads it (FileReaderSync).
 export function installFallback(
@@ -47,6 +47,7 @@ export function installFallback(
   const fetched = [];
   const failures = [];
   const standIns = [];
+  const standInNodes = [];
   let standing = true;
   const lookup = WORKERFS.node_ops.lookup;
 
@@ -58,8 +59,9 @@ export function installFallback(
     if (!entry) return null;
     const stand = standing && standIn(entry);
     if (stand) {
-      const node = WORKERFS.createNode(parent, name, FILE_MODE, 0, new File([stand], name));
-      standIns.push({ node, path: entry.path, name: entry.name, atMs: clock() - started });
+      const node = WORKERFS.createNode(parent, name, FILE_MODE, 0, stand);
+      standInNodes.push(node);
+      standIns.push({ path: entry.path, name: entry.name, atMs: clock() - started });
       return node;
     }
     const at = clock();
@@ -93,7 +95,7 @@ export function installFallback(
 
   const release = () => {
     standing = false;
-    for (const { node } of standIns) {
+    for (const node of standInNodes.splice(0)) {
       FS.destroyNode(node);
       delete node.parent.contents?.[node.name];
     }
@@ -101,7 +103,7 @@ export function installFallback(
 
   const report = () => ({
     fetched: [...fetched],
-    standIns: standIns.map(({ path, name, atMs }) => ({ path, name, atMs })),
+    standIns: [...standIns],
     failures: [...failures],
   });
   return { report, release };
