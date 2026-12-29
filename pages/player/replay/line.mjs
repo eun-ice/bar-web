@@ -34,6 +34,7 @@ export function createLine({
   const waiting = new Set(); // how to give up each request under way
   let files = 0;
   let heard = 0;
+  let bytes = 0;
   let lost = false;
   const tell = (now) => {
     if (now === lost) return;
@@ -57,6 +58,11 @@ export function createLine({
     },
     // How often something came, to compare with an earlier count.
     count: () => heard,
+    // The bytes that came over the network for the store's files; a file that starts anew takes its own back.
+    addBytes(n) {
+      bytes += n;
+    },
+    bytes: () => bytes,
     // A file to come. Returns what to call once it is there or given up.
     enter() {
       files++;

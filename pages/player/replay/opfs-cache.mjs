@@ -401,7 +401,9 @@ async function fetchInto(
     signal,
     fetchFn,
     onBytes: (n) => {
-      stats.receivedBytes += sentBytes(entry, n); // fewer again when a file starts anew
+      const sent = sentBytes(entry, n); // fewer again when a file starts anew
+      stats.receivedBytes += sent;
+      line?.addBytes(sent);
       stats.lastByteAt = performance.now();
       onProgress(stats);
     },

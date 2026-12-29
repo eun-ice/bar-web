@@ -58,3 +58,10 @@ test("a line with no file to come is not lost", async () => {
   await clock.pass(60_000);
   assert.deepEqual(states, []);
 });
+
+test("a line counts the bytes of its files", () => {
+  const { line } = lineOf();
+  line.addBytes(500);
+  line.addBytes(-200);
+  assert.equal(line.bytes(), 300);
+});

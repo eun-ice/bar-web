@@ -18,7 +18,7 @@
 //                  game may change them, so a snapshot fits whatever they are
 //   memoryCensus   true: count the workers this worker makes (memory/census.mjs)
 //   snapshots      whether the game may go on from the data host's snapshot of it (player/snapshot/):
-//                  false: never, true: wait for it, else only from one fetched whole while the card was open
+//                  false: never, true: wait for it, "ahead": unless it takes too long (ahead.mjs)
 //   takeSnapshot   {settleMs}: load, answer {snapshot: Blob} once the game has run so long, go on
 //   warm           true: only download what such a run would, answer {done: {warmed}}
 //   ahead          true: fetch what a run needs until its map shows, and wait. The next such message
@@ -38,10 +38,11 @@ import { WASM32, WASM64 } from "../../ui/engine-support.mjs";
 import { configWatcher } from "../barui/config-watch.mjs";
 import { startScript } from "../data/demo.mjs";
 import { gunzip } from "../data/gzip.mjs";
+import { pinnedMap } from "../data/pinned-map.mjs";
 import { parseSdp } from "../data/rapid.mjs";
 import { censusOf, installCensus } from "../memory/census.mjs";
 import { HOST_PORT, startScriptOf } from "../skirmish/setup.mjs";
-import { NOTHING_FOUND, snapshotBeside } from "../snapshot/beside.mjs";
+import { NOTHING_FOUND, snapshotAhead } from "../snapshot/ahead.mjs";
 import { bringSnapshot, describeRun, snapshotFor } from "../snapshot/find.mjs";
 import { partsOf, sizeByPieces } from "../snapshot/pieces.mjs";
 import { gameGoesOn, resumeFrom, snapshotConfig } from "../snapshot/resume.mjs";
@@ -720,37 +721,67 @@ async function tellCompiled(manifest) {
   if (await compiledProgram(manifest)) tellProgram(await programBytes, true);
 }
 
+// Answers the program's bytes while it still comes, else 0.
+function programUnderWay(manifest) {
+  let bytes = 0;
+  let compiled = false;
+  engineFilesBeside(manifest).programBytes.then(
+    (planned) => {
+      bytes = planned;
+    },
+    () => {}, // told where the engine's files are waited for
+  );
+  compiledProgram(manifest).then(() => {
+    compiled = true;
+  });
+  return () => (compiled ? 0 : bytes);
+}
+
 // Another map needs none of its downloads, another choice of the same map takes them over once stored.
 function endWithChoice(helper, signals) {
+  if (signals.map.aborted) helper.close();
   signals.map.addEventListener("abort", helper.close);
   signals.choice.addEventListener("abort", () => helper.whole.then(helper.close, helper.close));
 }
 
-// What a start of the setup card's choice needs until its map shows. Nothing more than the manifest on
-// a site without an engine, whose policy lets nothing be compiled, or in a browser that cannot run it.
+async function inputsAhead(manifest, request, signals) {
+  const packsBeside = mayRunAhead(request);
+  const inputs = await setupInputs(manifest, request, { ahead: signals.map, packsBeside });
+  if (inputs.helper) endWithChoice(inputs.helper, signals);
+  return inputs;
+}
+
+// What a start of the setup card's choice needs until its map shows: the snapshot of its game, and only
+// where there is none, or none in time, what a load takes. Nothing more than the manifest on a site without an engine, whose policy lets nothing be compiled, or in a browser that cannot run it.
 async function startAhead(request, signals) {
   const manifest = await manifestOf(request);
   await requireSplatFix(archOf(request));
   engineAhead(manifest);
   tellCompiled(manifest);
-  const packsBeside = mayRunAhead(request);
-  const inputs = await setupInputs(manifest, request, { ahead: signals.map, packsBeside });
-  const { helper } = inputs;
-  if (helper) endWithChoice(helper, signals);
-  const bring = async (options) => {
-    await helper?.whole;
-    return snapshotStart(manifest, request, options);
+  const load = remembered(() => inputsAhead(manifest, request, signals));
+  const bring = async (options) =>
+    mayHaveSnapshot(request) ? snapshotStart(manifest, request, options) : NOTHING_FOUND;
+  const others = { came: line.bytes, program: programUnderWay(manifest) };
+  const snapshot = snapshotAhead(bring, signals.choice, { others, tell: tellRest });
+  const loadUnlessFound = async ({ snapshot: found }) => {
+    if (!found && !signals.choice.aborted) await (await load()).helper?.whole;
   };
-  return { inputs, beside: snapshotBeside(bring, signals.choice), whole: helper?.whole };
+  const whole = snapshot.settled.then(loadUnlessFound);
+  whole.catch(() => {}); // told where the inputs are waited for
+  return { load, snapshot, whole };
 }
+
+const tellRest = (ms) =>
+  note(`the snapshot's rest takes ${(ms / 1000).toFixed(1)} s by the downloads' pace`);
 
 let contentAhead = null; // (content-ahead.mjs)
 
+const aheadOf = (request) =>
+  createContentAhead((setup, signals) => startAhead({ ...request, setup }, signals));
+
 function bringAhead(request) {
   outbox.hold();
-  contentAhead ??= createContentAhead((setup, signals) =>
-    startAhead({ ...request, setup }, signals),
-  );
+  contentAhead ??= aheadOf(request);
   contentAhead.bring(request.setup);
 }
 
@@ -758,26 +789,37 @@ function bringAhead(request) {
 const retried = (ask) => (contentAhead ? ask().catch(ask) : ask());
 
 async function startFromAhead(request) {
-  const { inputs, beside } = await contentAhead.take(request.setup);
-  const { helper } = inputs;
-  if (helper?.failed()) throw new Error("the helper did not start");
-  const found = await beside.taken();
-  if (found.snapshot) helper?.close(); // the game that goes on has its own
-  return orLoad(found, () => inputs);
+  const { load, snapshot } = await contentAhead.take(request.setup);
+  return orLoad(await snapshot.taken(), () => loadInputs(load()));
 }
 
-// A snapshot costs a start more download than a load: without a card before it, only who asks for one waits.
+async function loadInputs(ahead) {
+  const inputs = await ahead;
+  if (inputs.helper?.failed()) throw new Error("the helper did not start");
+  return inputs;
+}
+
 async function freshStart(manifest, request) {
   const found = request.snapshots === true ? await snapshotStart(manifest, request) : NOTHING_FOUND;
   return orLoad(found, () => runInputs(manifest, request));
 }
 
 // Whether all of a snapshot is there as the start is pressed: the game is then there in a moment.
-const snapshotThere = ({ setup }) => Boolean(setup && contentAhead?.brought(setup)?.beside.whole());
+const snapshotThere = ({ setup }) =>
+  Boolean(setup && contentAhead?.brought(setup)?.snapshot.whole());
 
-// What was brought ahead, else what the run brings itself.
+// Only a game on the first map has one (data/pinned-map.mjs).
+const mayHaveSnapshot = ({ setup, source, snapshots, hostRoom, ...request }) =>
+  Boolean(setup && pinnedMap(setup.map)) &&
+  source.kind === "http" &&
+  snapshots !== false &&
+  !hostRoom &&
+  mayRunAhead(request);
+
+// What was brought ahead, or a snapshot from now on, else what the run brings itself.
 function startOf(manifest, request) {
   const fresh = () => freshStart(manifest, request);
+  if (request.snapshots === "ahead" && mayHaveSnapshot(request)) contentAhead ??= aheadOf(request);
   return contentAhead ? startFromAhead(request).catch(fresh) : fresh();
 }
 
@@ -834,7 +876,7 @@ async function findSnapshotOf(manifest, request) {
   return snapshotFor(await describeSetup(manifest, request), { contentBase, threads });
 }
 
-// (snapshot/beside.mjs) A start from the data host's snapshot of this game, its files opened.
+// (snapshot/ahead.mjs) A start from the data host's snapshot of this game, its files opened.
 async function snapshotStart(manifest, request, { signal, onRead } = {}) {
   const wanted = await findSnapshotOf(manifest, request);
   if (!wanted) return NOTHING_FOUND;
@@ -867,12 +909,13 @@ async function run(asked) {
   const ahead = engineAhead(manifest);
   const live = request.skirmish || request.setup || request.spectate;
   const settings = settingsOf(manifest, request);
-  const [widget, { inputs, snapshot, refused }] = await Promise.all([
+  const [widget, { inputs, snapshot, refused, lost }] = await Promise.all([
     fetchText(manifest.widget),
     startOf(manifest, request),
   ]);
   if (snapshot) mark("snapshot-read");
   if (refused) mark("snapshot-refused");
+  if (lost) mark(`snapshot-${lost}`);
   if (inputs.refusal) return { replayInfo: inputs.info, refused: true, error: inputs.refusal };
   const { files } = inputs;
   const expected = live

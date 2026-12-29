@@ -9,7 +9,7 @@ import { isEarlySetup } from "./early-answers.mjs";
 
 const keyOf = ({ game, map }) => JSON.stringify([game, map.name]);
 
-// `read` for a start: null where a whole snapshot of the game is there (snapshot/beside.mjs), as the
+// `read` for a start: null where a whole snapshot of the game is there (snapshot/ahead.mjs), as the
 // game's own map then shows about as soon. snapshotThere: the worker's word on it, a promise.
 export const unlessResumed = (read, snapshotThere) => async (setup) => {
   const [there, early] = await Promise.all([snapshotThere, read(setup)]);
