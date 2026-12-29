@@ -115,6 +115,33 @@ test("an image that ends too early is refused", async () => {
   );
 });
 
+const imageBytes = async (memory) =>
+  new Uint8Array(await new Blob(await imageParts(copyMemory(memory), {})).arrayBuffer());
+
+async function readChunks(chunks, bytes) {
+  const restored = new Uint8Array(bytes);
+  await readImage(ReadableStream.from(chunks), () => restored);
+  return restored;
+}
+
+test("a chunk's memory is given back once it is read", async () => {
+  const memory = memoryWith(4, [0, 2]);
+  const image = await imageBytes(memory);
+  const chunks = [image.slice(0, 3000), image.slice(3000, 6000), image.slice(6000)];
+  assert.deepEqual(await readChunks(chunks, memory.length), memory);
+  assert.deepEqual(
+    chunks.slice(0, -1).map(({ buffer }) => buffer.detached),
+    [true, true],
+  );
+});
+
+test("chunks that share a buffer are read whole", async () => {
+  const memory = memoryWith(4, [0, 2]);
+  const image = await imageBytes(memory);
+  const chunks = [image.subarray(0, 5000), image.subarray(5000)];
+  assert.deepEqual(await readChunks(chunks, memory.length), memory);
+});
+
 test("another file is refused", async () => {
   await assert.rejects(
     readImage(streamOf([new Uint8Array(100)]), () => null),

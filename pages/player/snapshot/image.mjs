@@ -6,6 +6,7 @@
 // used pages, [{width, runs}] with runs of [first page, count]; all others are zero, as a new memory
 // is. A group's pages are stored slice by slice as records of `width` bytes (columns.mjs).
 
+import { letGo } from "../../../renderer/ts/scene/dist/reader/let-go.js";
 import { hex } from "../data/bytes.mjs";
 import { fromColumns, toColumns } from "./columns.mjs";
 import { RunningHash, sha256 } from "./running-hash.mjs";
@@ -96,10 +97,15 @@ export async function imageParts({ pages, ...memory }, { files = [], pieces = []
   return [await prefixOf(text), text, ...contents];
 }
 
-// Fills byte arrays one after the other from the stream's chunks.
+// A chunk with a buffer of its own; others may share theirs with chunks still to come.
+const ownsBuffer = (chunk) => chunk.length === chunk.buffer.byteLength;
+
+// Fills byte arrays one after the other from the stream's chunks. A chunk's memory is given back once it
+// is read: all of them together are as large as the engine's memory.
 class Filler {
   #reader;
-  #chunk = new Uint8Array(0);
+  #whole = new Uint8Array(0); // the chunk as it came
+  #chunk = this.#whole; // what is left of it
   hash = null; // a RunningHash that hears what is filled from now on
   onFilled = () => {}; // hears how many bytes were filled
 
@@ -122,8 +128,10 @@ class Filler {
   }
 
   async #next() {
+    if (ownsBuffer(this.#whole)) letGo(this.#whole);
     const { done, value } = await this.#reader.read();
     if (done) throw new Error("the snapshot ends too early");
+    this.#whole = value;
     this.#chunk = value;
   }
 }
@@ -146,17 +154,19 @@ async function readHead(filler) {
 // The head alone: what the image was made from.
 export const headOf = (stream) => readHead(new Filler(stream));
 
-async function fillRecords(filler, target, width) {
-  const columns = await filler.fill(new Uint8Array(target.length));
+// `block`: room for a slice's columns, used again for each.
+async function fillRecords(filler, target, width, block) {
+  const columns = await filler.fill(block.subarray(0, target.length));
   fromColumns(columns, width, target);
 }
 
 const pageCount = (runs) => runs.reduce((sum, [, count]) => sum + count, 0);
 
 async function fillGroup(filler, memory, { width, runs }) {
+  const block = new Uint8Array(SLICE_PAGES * PAGE_BYTES);
   for (const run of width === 1 ? runs : slicesOf(runs)) {
     const target = pagesOf(memory, run);
-    await (width === 1 ? filler.fill(target) : fillRecords(filler, target, width));
+    await (width === 1 ? filler.fill(target) : fillRecords(filler, target, width, block));
   }
 }
 
