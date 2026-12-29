@@ -94,6 +94,18 @@ test("a file put together that fails its check is downloaded whole", async () =>
   assert.equal(text, "helloworld");
 });
 
+test("after an answer that was not the file the browser's cache is not asked", async () => {
+  const caches = [];
+  const answers = [whole("hellowurld"), whole("helloworld")];
+  const fetchFn = async (_url, { cache }) => {
+    caches.push(cache);
+    return answers.shift();
+  };
+  const store = fakeStore((text) => (text === "helloworld" ? null : "wrong hash"));
+  await downloadFile(FILE, store, { fetchFn, sleep: async () => {} });
+  assert.deepEqual([caches, store.text()], [[undefined, "reload"], "helloworld"]);
+});
+
 test("a lost connection is waited out, however long, with pauses of at most 5 s", async () => {
   const answers = [whole("hello", "break"), ...Array(50).fill(LOST), rest("world", "bytes 5-9/10")];
   const { outcome, pauses } = await download(answers);

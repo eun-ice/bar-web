@@ -76,22 +76,24 @@ export function checkStatus({ ok, status }) {
 }
 
 // "low" is for what waits for the rest. The browser's cache is passed by for the rest of a file:
-// it may hold the start of the answer that broke off.
-function requestOf(entry, from, signal) {
+// it may hold the start of the answer that broke off. `damaged`: an answer was not the file,
+// and the cache may have kept it, so the new answer takes its place.
+function requestOf(entry, { from, damaged, signal }) {
   return {
     signal,
     ...(entry.priority ? { priority: entry.priority } : {}),
+    ...(damaged ? { cache: "reload" } : {}),
     ...(from > 0 ? { headers: { range: `bytes=${from}-` }, cache: "no-store" } : {}),
   };
 }
 
-async function attempt(entry, parts, { fetchFn, line, signal }) {
+async function attempt(entry, parts, { fetchFn, line, signal, damaged }) {
   const control = new AbortController();
   if (signal?.aborted) control.abort();
   signal?.addEventListener("abort", () => control.abort(), { signal: control.signal });
   const from = parts.from();
   try {
-    const answer = fetchFn(entry.url, requestOf(entry, from, control.signal));
+    const answer = fetchFn(entry.url, requestOf(entry, { from, damaged, signal: control.signal }));
     const response = await fromNetwork("waiting for the response", line, answer);
     checkStatus(response);
     await parts.begin(response, from);
@@ -132,16 +134,20 @@ export async function downloadFile(entry, store, options = {}) {
   const line = options.line ?? createLine(limits);
   const leave = line.enter();
   const parts = createParts(entry, store, { limit: entry.size ?? limits.maxBytes, onBytes });
+  let damaged = false;
   const once = async () => {
     try {
-      return await verified(entry, await attempt(entry, parts, { fetchFn, line, signal }), store);
+      const written = await attempt(entry, parts, { fetchFn, line, signal, damaged });
+      return await verified(entry, written, store);
     } catch (error) {
       throw asAttemptError(error);
     }
   };
   const again = (failure) => {
     // a server that refuses to go on is asked for the whole file
-    if (failure.error.reason === "content" || failure.failures > 1) parts.drop();
+    const wrong = failure.error.reason === "content";
+    damaged ||= wrong;
+    if (wrong || failure.failures > 1) parts.drop();
     onRetry({ entry, ...failure });
   };
   try {
