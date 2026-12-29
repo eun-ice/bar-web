@@ -895,7 +895,7 @@ async function snapshotStart(manifest, request, { signal, onRead } = {}) {
   const { snapshot: wanted, others } = await findSnapshotOf(manifest, request, fetchFn);
   if (!wanted) return others ? lostTo("none-fits") : NOTHING_FOUND;
   const onFailure = (error) => note(`no start from the snapshot: ${errorText(error)}`);
-  const options = { phone: request.phone, line, signal, onRead, fetchFn };
+  const options = { phone: request.phone, line, signal, onRead };
   const [snapshot, inputs] = await Promise.all([
     readSnapshotApart(wanted, onFailure, options),
     resumedInputs(manifest, request, signal),
