@@ -26,6 +26,7 @@ export function loadProgress(stages, expected = 0) {
 
 export function loadWords(snap) {
   if (snap.quiet) return snap.quiet;
+  if (snap.awaited) return WORDS.fetch; // the engine has started, and waits for them
   const active = snap.stages.find((s) => s.state === "active");
   return WORDS[active?.key] ?? "Loading the game";
 }

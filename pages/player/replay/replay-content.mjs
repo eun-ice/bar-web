@@ -211,10 +211,13 @@ async function gamePlan(source, setup, lazy, { wholeModels = false } = {}) {
   return { game, packageEntries, ...(await withBundles(source, game.md5, fetched, groups)) };
 }
 
+const membersOf = (packs) =>
+  new Set(packs.flatMap(({ bundle }) => bundle.members.map(([md5]) => md5)));
+
 // The files that `bundles` brought, and the map that came with them, are not told as stored before.
 function markCounted(entries, bundles) {
   if (bundles.length === 0) return entries;
-  const brought = new Set(bundles.flatMap(({ bundle }) => bundle.members.map(([md5]) => md5)));
+  const brought = membersOf(bundles);
   return entries.map((e) => (!e.md5 || brought.has(e.md5) ? { ...e, counted: true } : e));
 }
 
@@ -271,10 +274,15 @@ export async function resumedContent(source, setup) {
 
 // What a game and map need from the source without a replay. `options.lazy` loads only the
 // files the rule and the source's cache give (the engine opens the others through the
-// fallback); `options.onPlan(plan)` hears the plan first (loadPlan).
-export async function gameContent(source, setup, { lazy = false, onPlan } = {}) {
+// fallback); `options.onPlan(plan)` hears the plan first (loadPlan). `options.packsBeside`: the packs
+// of the game's code are not waited for but named as `first`, where the map is known ahead.
+export async function gameContent(
+  source,
+  setup,
+  { lazy = false, onPlan, packsBeside = false } = {},
+) {
   const plan = await gamePlan(source, setup, lazy);
-  const load = (chosen) => plannedContent(source, setup, chosen, { lazy, onPlan });
+  const load = (chosen) => plannedContent(source, setup, chosen, { lazy, onPlan, packsBeside });
   if (!plan.engineModels) return load(plan);
   try {
     return await load(plan);
@@ -300,15 +308,28 @@ const mapParts = (source, { known, entry }) =>
     known.parts.map(async ([from, to]) => ({ from, bytes: await source.part(entry, from, to) })),
   ).catch(() => []);
 
-async function plannedContent(source, setup, plan, { lazy, onPlan }) {
-  const { game, packageEntries, ahead: wanted, bundles, later = [] } = plan;
+// The plan's packs and files as the start waits for them (`bundles`, `wanted`), and the packs it does
+// not wait for (`first`). The engine's own models are waited for: without them it gets the whole ones.
+function waitedFor({ ahead, bundles, engineModels }, beside) {
+  if (!beside) return { bundles, wanted: ahead, first: [] };
+  const own = new Set(Object.values(engineModels ?? {}).map(({ md5 }) => md5));
+  const isOwn = ({ bundle }) => bundle.members.some(([md5]) => own.has(md5));
+  const first = bundles.filter((pack) => !isOwn(pack));
+  const coming = membersOf(first);
+  const isNow = ({ md5, name }) => !coming.has(md5) || name.toLowerCase() === MODINFO;
+  return { bundles: bundles.filter(isOwn), wanted: ahead.filter(isNow), first };
+}
+
+async function plannedContent(source, setup, plan, { lazy, onPlan, packsBeside }) {
+  const { game, packageEntries, later = [] } = plan;
   const map = await plannedMap(source, setup.map, lazy);
+  const { bundles, wanted, first } = waitedFor(plan, packsBeside && map.known !== null);
   const { bytes, map: sizedMap } = await sizeOf(source, plan, map.entry);
   const background = map.later ? [sizedMap, ...plan.background] : plan.background;
   await onPlan?.(
     loadPlan({
       lazy,
-      files: wanted.length,
+      files: plan.ahead.length,
       poolFiles: packageEntries.length,
       bytes,
       backgroundBytes: background.reduce((sum, e) => sum + expectedBytes(e), 0),
@@ -327,7 +348,7 @@ async function plannedContent(source, setup, plan, { lazy, onPlan }) {
     game: {
       package: game.md5,
       files: game.sdpFiles.length,
-      poolFiles: wanted.length,
+      poolFiles: plan.ahead.length,
       packagePoolFiles: packageEntries.length,
     },
     sdpFiles: game.sdpFiles,
@@ -335,6 +356,7 @@ async function plannedContent(source, setup, plan, { lazy, onPlan }) {
     mapFile: mapArchive(setup.map.fileName),
     lazyMap: map.later ? { entry: sizedMap, parts: await parts } : null,
     cache: await gameCache(game.md5, game.sdpFiles, fileAt, map.known),
+    first,
     background,
     later,
     copies: copyEntries(game.sdpFiles, plan.smaller),

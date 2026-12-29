@@ -123,6 +123,7 @@ export function createPackIndex(dir) {
     find: (md5) => byMd5.get(md5) ?? null,
     file: async (member, name) => memberFile(await packFile(member.id), member.id, member, name),
     part: async (member) => memberPart(await packFile(member.id), member.id, member),
+    packFile,
     paths: () => new Set([...byMd5.values()].map((m) => m.path)),
   };
 }

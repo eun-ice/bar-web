@@ -66,10 +66,9 @@ import { errorText } from "./error-text.mjs";
 import { fallbackSummary, installFallback } from "./fallback.mjs";
 import { fileIndex } from "./game-files.mjs";
 import { previewEntries } from "./game-previews.mjs";
-import { helperSummary } from "./helper-summary.mjs";
+import { openHelper } from "./helper.mjs";
 import { lazyFile } from "./lazy-file.mjs";
 import { createLine } from "./line.mjs";
-import { LoadError } from "./load-error.mjs";
 import { luaUIReplacement } from "./luaui-mode.mjs";
 import { withLuaUIStub } from "./luaui-stub.mjs";
 import { downloadBytes, downloadText } from "./memory-store.mjs";
@@ -111,7 +110,6 @@ import {
 import { standIn } from "./stand-in.mjs";
 import { missingBytes, withRoom } from "./storage-room.mjs";
 import { storeFetch } from "./store-fetch.mjs";
-import { createCaller, createShared } from "./sync-bridge.mjs";
 import { expectedUntil, LiveSync, simSummary, verify } from "./sync-check.mjs";
 import { MODELS_BATCH } from "./warm-up.mjs";
 import { poolThreads, workerSettings } from "./workers.mjs";
@@ -269,8 +267,8 @@ async function linkInputs(manifest, request) {
 }
 
 // `ahead`: the signal of a start that is not asked for yet.
-function setupInputs(manifest, request, { setup = request.setup, ahead } = {}) {
-  const load = (source, options) => gameContent(source, setup, options);
+function setupInputs(manifest, request, { setup = request.setup, ahead, packsBeside } = {}) {
+  const load = (source, options) => gameContent(source, setup, { ...options, packsBeside });
   return sourceInputs(manifest, request.source, setup, load, ahead);
 }
 
@@ -403,8 +401,18 @@ async function broughtInputs(manifest, sourceSpec, { content: contentDir, signal
     files,
     demoFile: content.demoFile,
     cache: content.cache,
+    helper:
+      content.first?.length > 0 ? firstBeside(manifest, sourceSpec, content.first, post) : null,
     ...(lazy ? lazyInputs(content, sourceSpec.base) : { sdpFiles: content.sdpFiles }),
   };
+}
+
+// The game's code comes while the engine starts, after the program, which it needs first.
+function firstBeside(manifest, source, first, post) {
+  const helper = openHelper({ source }, { post });
+  const withUrl = (e) => ({ ...e, url: entryUrl(source.base, e) });
+  helper.bring(first.map(withUrl), compiledProgram(manifest));
+  return helper;
 }
 
 // The files that come while the engine runs, and those it may ask for.
@@ -490,9 +498,13 @@ async function skirmishStart(mounts, demoFile) {
   return skirmishScript(setup);
 }
 
+// Whether the engine may start before the game's code is there. Not where the helper would hold the
+// files in a memory of its own, nor where a snapshot tells from the reads what it has to carry.
+const mayRunAhead = ({ takeSnapshot: taking }) => !taking && !heldInMemory();
+
 // What the run starts from: a skirmish setup's game, a replay's link, or the manifest alone.
 function runInputs(manifest, request) {
-  if (request.setup) return setupInputs(manifest, request);
+  if (request.setup) return setupInputs(manifest, request, { packsBeside: mayRunAhead(request) });
   if (request.replay) return linkInputs(manifest, request);
   if (request.spectate && request.source) return spectateInputs(manifest, request);
   return manifestInputs(manifest);
@@ -543,77 +555,12 @@ function startEngine(createEngine, setup) {
   return { ready: Promise.race([ready, setup.program.failed]), exited, module: () => module };
 }
 
-const HELPER_STOP_MS = 5000;
-
-// A worker whose program did not come says so without a message.
-const helperFailure = (message) =>
-  new LoadError(`the download's helper did not start: ${message || "its program did not load"}`, {
-    step: "fallback",
-    reason: "network",
-  });
-
-// The helper (fallback-worker.mjs) serves the background files, the engine's blocking lookups
-// and the page's game-files reads (game-files.mjs). stop() resolves null if it does not answer in time.
-// onArrived(path) hears of each file that is stored from then on, or that could not be fetched.
-async function startFallbackHelper(
-  limits,
-  { background, later, resumed = false },
-  gameFiles,
-  onArrived,
-  source,
-  known,
-) {
-  const shared = createShared();
-  const { port1, port2 } = new MessageChannel();
-  const news = new MessageChannel();
-  postMessage({ news: news.port1 }, [news.port1]);
-  const helper = new Worker(new URL("./fallback-worker.mjs", import.meta.url), {
-    type: "module",
-    name: "fallback",
-  });
-  let stopped;
-  const summary = new Promise((resolve) => {
-    stopped = resolve;
-  });
-  const stored = new Map(); // path -> the File the helper holds (fallback.mjs reads it in place)
-  const keep = (files) => {
-    for (const { path, file } of files) {
-      stored.set(path, file);
-      onArrived(path);
-    }
-  };
-  const ready = new Promise((resolve, reject) => {
-    helper.onerror = ({ message }) => reject(helperFailure(message)); // nothing once it is ready
-    helper.onmessage = ({ data }) => {
-      if (data.stored) keep(data.stored);
-      else if (data.failed) onArrived(data.failed);
-      else if (data.ready) resolve();
-      else if (data.stopped) stopped(data.stopped);
-      else if (data.note) note(data.note);
-    };
-  });
-  const { kind, base, fallbacks } = source;
-  const content = { kind, base, ...(fallbacks ? { fallbacks } : {}) };
-  const memory = heldInMemory();
-  const message = { shared, limits, background, later, resumed, source: content, known, memory };
-  helper.postMessage(
-    { ...message, gameFiles: { port: port1, index: gameFiles }, news: news.port2 },
-    [port1, news.port2],
-  );
-  await ready;
-  return {
-    pagePort: port2,
-    call: createCaller(shared, (entry) => helper.postMessage(entry)),
-    stored: (entry) => stored.get(entry.path) ?? null,
-    begin: () => helper.postMessage({ begin: true }), // the background of a resumed game
-    tidy: () => helper.postMessage({ tidy: true }),
-    stop: () => helperSummary(helper, summary, HELPER_STOP_MS),
-  };
-}
-
 // A player of a game on another server has BAR's logic widgets (whitelist).
 const luaUIModeOf = (request) =>
   request.play && request.luaUI !== "barui" ? "whitelist" : request.luaUI;
+
+const helperOf = ({ source, fallbackLimits: limits }) =>
+  openHelper({ source, limits, memory: heldInMemory() });
 
 // Of the files the engine may open, those that it has not got.
 function notMounted(entries, blobs) {
@@ -773,6 +720,12 @@ async function tellCompiled(manifest) {
   if (await compiledProgram(manifest)) tellProgram(await programBytes, true);
 }
 
+// Another map needs none of its downloads, another choice of the same map takes them over once stored.
+function endWithChoice(helper, signals) {
+  signals.map.addEventListener("abort", helper.close);
+  signals.choice.addEventListener("abort", () => helper.whole.then(helper.close, helper.close));
+}
+
 // What a start of the setup card's choice needs until its map shows. Nothing more than the manifest on
 // a site without an engine, whose policy lets nothing be compiled, or in a browser that cannot run it.
 async function startAhead(request, signals) {
@@ -780,9 +733,15 @@ async function startAhead(request, signals) {
   await requireSplatFix(archOf(request));
   engineAhead(manifest);
   tellCompiled(manifest);
-  const inputs = await setupInputs(manifest, request, { ahead: signals.map });
-  const bring = (options) => snapshotStart(manifest, request, options);
-  return { inputs, beside: snapshotBeside(bring, signals.choice) };
+  const packsBeside = mayRunAhead(request);
+  const inputs = await setupInputs(manifest, request, { ahead: signals.map, packsBeside });
+  const { helper } = inputs;
+  if (helper) endWithChoice(helper, signals);
+  const bring = async (options) => {
+    await helper?.whole;
+    return snapshotStart(manifest, request, options);
+  };
+  return { inputs, beside: snapshotBeside(bring, signals.choice), whole: helper?.whole };
 }
 
 let contentAhead = null; // (content-ahead.mjs)
@@ -800,7 +759,11 @@ const retried = (ask) => (contentAhead ? ask().catch(ask) : ask());
 
 async function startFromAhead(request) {
   const { inputs, beside } = await contentAhead.take(request.setup);
-  return orLoad(await beside.taken(), () => inputs);
+  const { helper } = inputs;
+  if (helper?.failed()) throw new Error("the helper did not start");
+  const found = await beside.taken();
+  if (found.snapshot) helper?.close(); // the game that goes on has its own
+  return orLoad(found, () => inputs);
 }
 
 // A snapshot costs a start more download than a load: without a card before it, only who asks for one waits.
@@ -946,22 +909,18 @@ async function run(asked) {
     helper?.tidy(); // the store's leftovers, now that the load no longer waits on the store
   };
   const helper = inputs.fallback
-    ? await startFallbackHelper(
-        request.fallbackLimits,
-        {
-          background: backgroundPlan(
-            backgroundMode(request.background, live),
-            inputs.background ?? [],
-          ),
-          later: inputs.later ?? [],
-          resumed: snapshot !== null,
-        },
-        inputs.gameFiles,
-        (path) => path === inputs.lazyMap?.entry.path && mapStored(),
-        request.source,
+    ? await (inputs.helper ?? helperOf(request)).serve({
+        background: backgroundPlan(
+          backgroundMode(request.background, live),
+          inputs.background ?? [],
+        ),
+        later: inputs.later ?? [],
+        resumed: snapshot !== null,
+        gameFiles: inputs.gameFiles,
+        onArrived: (path) => path === inputs.lazyMap?.entry.path && mapStored(),
         // checked while the engine loads: LuaUI's few reads would wait for it
-        snapshot ? [] : notMounted(inputs.fallback, files.mounts[CONTENT_MOUNT]),
-      )
+        known: snapshot ? [] : notMounted(inputs.fallback, files.mounts[CONTENT_MOUNT]),
+      })
     : null;
   mark("helper");
   if (inputs.lazyMap) files.mounts[CONTENT_MOUNT].push(lazyMapBlob(inputs.lazyMap, helper));

@@ -317,3 +317,13 @@ test("more received than estimated raises the size to download", () => {
   receive(model, { progress: batch({ plannedBytes: 0, receivedBytes: 4 * MB }) }, 2 * SECOND);
   assert.match(render(model, 2 * SECOND), /received 4\.0 of about 4\.0 MB, 100%/);
 });
+
+test("files that the started engine waits for are told until they are there", () => {
+  const model = createModel(0);
+  const code = { phase: "download", ...batch({ batch: "code", awaited: true, finished: false }) };
+  receive(model, { progress: code }, 0);
+  receive(model, { phase: "engine" }, SECOND);
+  assert.equal(snapshot(model, SECOND).awaited, true);
+  receive(model, { progress: { ...code, finished: true } }, 2 * SECOND);
+  assert.equal(snapshot(model, 2 * SECOND).awaited, false);
+});

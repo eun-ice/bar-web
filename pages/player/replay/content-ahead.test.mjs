@@ -54,6 +54,20 @@ test("the same map with Legion goes on after what is under way", async () => {
   assert.equal(loads[1].signals.map.aborted, false);
 });
 
+test("it also waits for what a start would not wait for", async () => {
+  const { loads, ahead } = recordedLoads();
+  const { promise: whole, resolve: came } = Promise.withResolvers();
+  ahead.bring(FIXED_SETUP);
+  await turn();
+  loads[0].resolve({ whole });
+  ahead.bring(legion);
+  await turn();
+  assert.equal(loads.length, 1);
+  came();
+  await turn();
+  assert.equal(loads[1].setup, legion);
+});
+
 test("a failure is told only to the start that takes it", async () => {
   const { loads, ahead } = recordedLoads();
   ahead.bring(FIXED_SETUP);

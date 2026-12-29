@@ -2,6 +2,8 @@
 // hooked to fetch a missing pool file first, blocking only the thread that serves the
 // engine's call (sync-bridge.mjs). The viewer's renderer reads go through the same hook.
 
+import { packPlace } from "./pack-store.mjs";
+
 const ENOENT = 44;
 const FILE_MODE = 0o100777; // S_IFREG | rwx for all, as WORKERFS makes its files
 const DIR_MODE = 0o040777;
@@ -27,7 +29,8 @@ function storedBytes(blob, read) {
 // entries: Map(md5 -> pool entry). fetchFile(entry) blocks. standIn(entry) -> what answers
 // at once (stand-in.mjs), until release() drops them so a later lookup fetches the real file.
 // stored(entry) -> the Blob the helper already stored for it, read here at once instead of
-// asking the helper (one blocking round trip a file); readBlob reads it (FileReaderSync).
+// asking the helper (one blocking round trip a file); readBlob reads it (FileReaderSync). One that
+// lies in a pack (pack-store.mjs memberPart) becomes the node as it is.
 export function installFallback(
   module,
   {
@@ -65,8 +68,10 @@ export function installFallback(
       return node;
     }
     const at = clock();
+    const there = stored(entry);
+    if (there && packPlace(there)) return WORKERFS.createNode(parent, name, FILE_MODE, 0, there);
     try {
-      const kept = storedBytes(stored(entry), readBlob);
+      const kept = storedBytes(there, readBlob);
       const bytes = kept ?? fetchFile(entry);
       const ms = clock() - at;
       fetched.push({

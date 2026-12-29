@@ -216,6 +216,7 @@ export function render(model, now) {
   return [stepLine(model, now), ...downloadLines(model, now), ...finishedSteps(model)].join("\n");
 }
 
+// `awaited`: whether files that the started engine soon waits for still come (first-packs.mjs).
 export function snapshot(model, now) {
   const step = model.steps[model.step] ?? model.step ?? "starting";
   return {
@@ -226,6 +227,7 @@ export function snapshot(model, now) {
     detail: model.error || model.finished ? [] : detailLines(model, now),
     error: model.error ? toldLines(model) : null,
     finished: model.finished,
+    awaited: [...model.batches.values()].some(({ awaited, finished }) => awaited && !finished),
   };
 }
 

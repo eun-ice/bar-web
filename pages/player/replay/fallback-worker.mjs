@@ -1,9 +1,12 @@
 // The fallback's helper (fallback.mjs), a worker of the simulation worker: holds the content
 // cache open (opfs-cache.mjs), prefetches in the background (prefetch.mjs), answers the engine
 // thread's blocking calls (sync-bridge.mjs) and the page's game file reads (game-files.mjs).
-// First message: {shared, limits?, background?, later?, concurrency?, gameFiles?: {port, index},
-// source?, known?, memory?, news?, resumed?}, `memory` the files where they are held in memory
-// (storage-root.mjs), `news` a port to the page, which hears of the downloads there: the worker
+// Messages (helper.mjs is the other side): {open: {source, limits?, memory?}}, `memory` the files
+// where they are held in memory (storage-root.mjs). {first: packs}, maybe long before the run: the
+// packs that the engine reads first (first-packs.mjs), fetched from {go: true} on, each answered by {pack: {path, file}}, or by
+// {late: path} where it failed and is tried again once there is a run. {serve: {shared, background?,
+// later?, concurrency?, gameFiles?: {port, index}, known?, news, resumed?}}, the run: `news` is a port
+// to the page, which hears of the downloads there (before, as {news: message} here): the worker
 // between is blocked while the engine waits for one. Then pool entries
 // ({path, url, md5, crc32, unpackedSize}), for a game that goes on from a snapshot (`resumed`)
 // {begin: true} when the background may start, {tidy: true} once the game has
@@ -16,12 +19,20 @@
 import { CACHE_NAME } from "../../shared/content-store/cache-layout.mjs";
 import { noteItemsUsed, trim } from "../../shared/content-store/content-items.mjs";
 import { holdInMemory } from "../../shared/content-store/storage-root.mjs";
+import { bringFirst } from "./first-packs.mjs";
 import { serveGameFiles } from "./game-files.mjs";
 import { createLine } from "./line.mjs";
-import { openCache, openContent, openStore, removeLoosePool } from "./opfs-cache.mjs";
+import {
+  openCache,
+  openContent,
+  openStore,
+  packFileOf,
+  removeLoosePool,
+  syncFiles,
+} from "./opfs-cache.mjs";
 import { progressReports } from "./progress.mjs";
 import { createQuietReads } from "./quiet-reads.mjs";
-import { keptBytes } from "./storage-room.mjs";
+import { keptBytes, missingBytes, withRoom } from "./storage-room.mjs";
 import { storeFetch } from "./store-fetch.mjs";
 import { storedMembers } from "./stored-members.mjs";
 import { serve } from "./sync-bridge.mjs";
@@ -30,17 +41,38 @@ import { MODELS_BATCH } from "./warm-up.mjs";
 const BACKGROUND_CONCURRENCY = 8;
 const note = (line) => postMessage({ note: line });
 
-async function contentStore(limits, source, news) {
+let page = null; // the port of `news`
+const tell = (message) => (page ? page.postMessage(message) : postMessage({ news: message }));
+
+async function openedContent({ source, limits, memory }) {
+  if (memory) holdInMemory(memory);
   const dir = await openContent(await openCache(CACHE_NAME));
-  const tell = (message) => news?.postMessage(message);
-  const store = await openStore(dir, {
-    limits,
-    line: createLine({ ...limits, onState: (line) => tell({ line }) }),
-    onNote: note,
-    onProgress: progressReports(tell, { batch: MODELS_BATCH }),
-    fetchFn: storeFetch(source),
-  });
-  return { dir, store };
+  const line = createLine({ ...limits, onState: (state) => tell({ line: state }) });
+  return { dir, shared: { limits, line, onNote: note, fetchFn: storeFetch(source) } };
+}
+
+const backgroundStore = ({ dir, shared }) =>
+  openStore(dir, { ...shared, onProgress: progressReports(tell, { batch: MODELS_BATCH }) });
+
+// `go` and `running`: Promises of when they may come and of the run (`serve`). Only a run makes room in a full
+// store.
+async function firstPacks(content, entries, { go, running }) {
+  const { dir, shared } = await content;
+  const bring = async (entry) => {
+    await go;
+    const onProgress = progressReports(tell, { batch: entry.path, awaited: true });
+    await syncFiles(dir, [entry], { ...shared, onProgress });
+    return packFileOf(dir, entry);
+  };
+  const again = async (entry) => {
+    postMessage({ late: entry.path });
+    const { background = [], later = [] } = await running;
+    const all = [...entries, ...background, ...later];
+    const missing = () => missingBytes(dir, { all, fetched: all }, shared.fetchFn);
+    return withRoom(dir, missing, () => bring(entry), { onNote: note });
+  };
+  const onPack = ({ path }, file) => postMessage({ pack: { path, file } });
+  return bringFirst(entries, { bring, again, onPack });
 }
 
 async function tidyStore(dir) {
@@ -74,9 +106,11 @@ function createCounts() {
 const packsByFile = (background) =>
   new Map(background.flatMap((pack) => (pack.bundle?.members ?? []).map(([md5]) => [md5, pack])));
 
-function answerer(store, counts, packs) {
+function answerer(store, counts, packs, first) {
   return async (entry) => {
     counts.requests++;
+    const coming = first?.of(entry.md5);
+    if (coming) return coming;
     if (!store.asked(entry)) counts.startedForEngine++;
     const pack = packs.get(entry.md5);
     if (pack) await store.get(pack).catch(() => {});
@@ -116,16 +150,15 @@ function runBackground(store, entries, concurrency, onStored) {
   return summary;
 }
 
-self.onmessage = async ({ data }) => {
-  const { shared, limits, background = [], later = [], concurrency } = data;
-  const { gameFiles, source, known = [], resumed = false } = data;
-  self.onmessage = null;
-  if (data.memory) holdInMemory(data.memory);
-  const { dir, store } = await contentStore(limits, source, data.news);
+async function serveRun(content, packs, run) {
+  const { shared, background = [], later = [], concurrency, gameFiles, known = [], resumed } = run;
+  const store = await backgroundStore(content);
+  const { dir } = content;
   const onStored = storedOne(store, new Map(known.map((e) => [e.md5, e])));
   const reads = createQuietReads();
   const tidy = tidier(dir, () => fetchLater(store, later, reads, onStored));
-  store.storedFiles(known).then(postStored, () => {});
+  const others = known.filter(({ md5 }) => !packs?.has(md5));
+  store.storedFiles(others).then(postStored, () => {});
   const counts = createCounts();
   const readForPage = reads.counted((entry) => store.get(entry));
   if (gameFiles) serveGameFiles(gameFiles.port, gameFiles.index, readForPage);
@@ -133,21 +166,53 @@ self.onmessage = async ({ data }) => {
   const begin = () => {
     progress ??= runBackground(store, background, concurrency ?? BACKGROUND_CONCURRENCY, onStored);
   };
-  if (!resumed) begin();
+  if (packs) packs.whole.then(begin, begin);
+  else if (!resumed) begin();
   const stop = () => {
     postMessage({ stopped: { ...counts, background: progress, ...store.stats() } });
   };
   serve(
     shared,
     (handler) => {
-      const asks = { stop, tidy, begin };
+      const asks = { stop, tidy, begin, go: mayCome };
       self.onmessage = ({ data }) => {
         const ask = Object.keys(asks).find((name) => data[name]);
         return ask ? asks[ask]() : handler(data);
       };
     },
     // a resumed game opens few files, so one it asks for comes alone, not with its pack
-    answerer(store, counts, packsByFile(resumed ? [] : background)),
+    answerer(store, counts, packsByFile(resumed ? [] : background), packs),
   );
   postMessage({ ready: true });
+}
+
+let content = null;
+let packs = null;
+let runs;
+const running = new Promise((resolve) => {
+  runs = resolve;
+});
+let mayCome;
+const go = new Promise((resolve) => {
+  mayCome = resolve;
+});
+
+const steps = {
+  open(options) {
+    content = openedContent(options);
+  },
+  first(entries) {
+    packs = firstPacks(content, entries, { go, running });
+  },
+  go: () => mayCome(),
+  async serve(run) {
+    page = run.news;
+    runs(run);
+    await serveRun(await content, await packs, run);
+  },
+};
+
+self.onmessage = ({ data }) => {
+  const [[step, value]] = Object.entries(data);
+  return steps[step](value);
 };

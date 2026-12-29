@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fallbackSummary, installFallback } from "./fallback.mjs";
+import { memberPart } from "./pack-store.mjs";
 
 const MD5 = "ab0123456789abcdef0123456789abcd";
 const entry = { path: `pool/ab/${MD5.slice(2)}.gz`, md5: MD5 };
@@ -61,6 +62,14 @@ test("looking up a pool file of the package that is not there fetches it and mak
   assert.deepEqual(calls, [entry.path]);
   assert.equal(node.contents.size, 3);
   assert.deepEqual(created, ["/content/pool", "/content/pool/ab", `/content/pool/ab/${NAME}`]);
+});
+
+test("a file that lies in a stored pack becomes the node as it is", () => {
+  const part = memberPart(new Blob(["wxyz"]), "pack", { offset: 1, length: 2 });
+  const { root, lookup, calls } = install({ stored: () => part });
+  const node = lookup(lookup(lookup(root, "pool"), "ab"), NAME);
+  assert.equal(node.contents, part);
+  assert.deepEqual(calls, []);
 });
 
 test("the second lookup finds the node WORKERFS keeps; nothing is fetched twice", () => {

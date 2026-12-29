@@ -373,6 +373,12 @@ async function fetchBundle(entry, run, { wait }) {
   return counted(reused, run);
 }
 
+// The stored pack of a bundle's entry, one File for all in it.
+export async function packFileOf(dir, entry) {
+  await heldPacks(dir, [entry]);
+  return (await packsOf(dir)).packFile(entry.bundle.sha256);
+}
+
 async function downloadBundle(entry, run) {
   const store = memoryStore(run);
   await fetchInto(entry, store, run);

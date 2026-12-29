@@ -463,3 +463,26 @@ test("the pinned map is read from the store when it is there", async () => {
   assert.equal(content.lazyMap, null);
   assert.ok(content.blobs.some(({ name }) => name === PINNED_MAP));
 });
+
+test("the packs of the pinned game's code can be left for later, all but what the start reads", async () => {
+  const code = pack("d", A);
+  const host = pinnedHost();
+  const { files } = host;
+  const asked = [];
+  host.files = async (entries) => {
+    asked.push(...entries.map((e) => e.path));
+    if (entries[0].path.startsWith("packs/") && entries[0].stamp.length === 32)
+      return [new Blob([JSON.stringify({ ...packList, code: [code] })])];
+    return files(entries);
+  };
+  const content = await gameContent(host, PINNED, { lazy: true, packsBeside: true });
+  assert.deepEqual(packPaths(content.first), [`packs/${code.sha256}.pack.br`]);
+  assert.equal(asked.includes(content.first[0].path), false);
+  assert.ok(content.blobs.some(({ name }) => name === POOL_A)); // its modinfo
+});
+
+test("on another map every pack is waited for", async () => {
+  const { source } = hostWith(null, [], packList);
+  const content = await gameContent(source, SETUP, { lazy: true, packsBeside: true });
+  assert.deepEqual(content.first, []);
+});

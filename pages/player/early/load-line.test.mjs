@@ -26,6 +26,7 @@ test("the clock moves the bar on within a stage, never past it", () => {
 test("the words name what the load is at, a lost connection first", () => {
   assert.equal(loadWords({ stages: at("fetch") }), "Downloading the game");
   assert.equal(loadWords({ stages: at("world") }), "Loading the game");
+  assert.equal(loadWords({ stages: at("engine"), awaited: true }), "Downloading the game");
   assert.equal(loadWords({ stages: at("fetch"), quiet: "No connection" }), "No connection");
 });
 
