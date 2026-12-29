@@ -191,6 +191,17 @@ export const MEASURED = {
       tries: "int",
     },
   },
+  graphics: {
+    when: "a page starts to draw a map or a replay: with which renderer, whether WebGPU was to be had and if not why, whether a graphics card draws or the processor (software), and roughly which: the card's maker and family, never its model, and what the browser reaches it through",
+    fields: {
+      with: ["webgpu", "webgl2"],
+      webgpu: "word",
+      by: ["card", "software", "unknown"],
+      maker: "word?",
+      family: "word?",
+      layer: "word?",
+    },
+  },
   graphics_recovery: {
     when: "after a replay page lost its graphics (error, kind device-lost): recovered when the page that loaded again by itself or by the card's button shows its first picture, gave_up when the card is shown instead; tries: the automatic reloads of the last five minutes in this tab",
     fields: { outcome: ["recovered", "gave_up"], tries: "int" },

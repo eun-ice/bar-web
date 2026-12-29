@@ -2,7 +2,9 @@
 
 import { Viewer, waveTexture } from "../../../renderer/ts/scene/dist/index.js";
 import { startRenderer, webGpuBackend } from "../../../renderer/ts/webgpu/dist/index.js";
+import { graphicsKind } from "../../usage/graphics-kind.mjs";
 import { usageHandle } from "../../usage/index.mjs";
+import { track } from "../../usage/track.mjs";
 import { loadPart } from "../ui/load-part.mjs";
 import { PageProblem } from "../ui/page-problem.mjs";
 import { gameWebGl2 } from "./webgl2-context.mjs";
@@ -47,7 +49,10 @@ export async function createViewer(canvas, reader, options = {}) {
       ? await webGl2Viewer(canvas, reader, start, options)
       : webGpuViewer(canvas, reader, start.gpu, await drawingParts(start, options));
   created.viewer.onLost = (lost) => options.onLost?.(lost);
-  if (options.usage !== false) usageHandle()?.attachViewer(created.viewer, { choice }); // its render scale, speeds, lost device
+  if (options.usage !== false) {
+    usageHandle()?.attachViewer(created.viewer, { choice }); // its render scale, speeds, lost device
+    track("graphics", graphicsKind(choice, created.gpu));
+  }
   created.viewer.start();
   return { ...created, choice, gpuFailure: start.gpuFailure };
 }
