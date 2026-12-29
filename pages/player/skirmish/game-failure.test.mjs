@@ -15,6 +15,17 @@ test("a failure before the first picture stays an error: the loading screen tell
   assert.equal(error.message, "Failed to fetch");
 });
 
+const mapShown = [{ phase: "prepared" }, { phase: "shown" }];
+
+test("once the engine's map shows, the loading screen is gone and a card tells the failure", () => {
+  const failed = { firstPictureMs: null, phases: mapShown };
+  const damaged = gameFailure({ ...failed, error: "code.pack: content hash", reason: "content" });
+  assert.equal(damaged.kind, "downloadFailed");
+  const full = gameFailure({ ...failed, error: "StorageShort: 7000000 bytes needed" });
+  assert.equal(full.kind, "storageShort");
+  assert.equal(gameFailure({ ...failed, error: "engine exit code 1" }).kind, "gameStopped");
+});
+
 test("a browser that cannot draw gets a card, and the report the reason", () => {
   const problem = gameFailure({ error: "skirmish: no WebGL2", cannotDraw: "no WebGL2" });
   assert.equal(problem.kind, "cannotDraw");

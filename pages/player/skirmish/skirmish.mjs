@@ -509,7 +509,7 @@ function watchNetSync(run) {
 // For a game on BAR's server, the engine stopping is a disconnect.
 function engineStopped(run, done) {
   if (run.net) track("disconnect", { kind: "game" });
-  return done?.error ? { error: done.error } : ended(run, "ended");
+  return done?.error ? { error: done.error, reason: done.reason } : ended(run, "ended");
 }
 
 async function connectionLost(run) {
@@ -622,7 +622,10 @@ export async function startSkirmish(manifestUrl, page, options, game) {
     ...(run.friendRoom ? [hostEnded(run.friendRoom).then(() => hostGone(run))] : []),
   ]);
   run.early?.stop();
-  if (end.error) run.record?.end(end.error === CONNECTION_LOST ? "disconnected" : "crash");
+  if (end.error) {
+    worker.terminate(); // an engine that lacks a file would play on behind the card
+    run.record?.end(end.error === CONNECTION_LOST ? "disconnected" : "crash");
+  }
   clearInterval(loading);
   clearInterval(run.catchUp);
   stopSamples();

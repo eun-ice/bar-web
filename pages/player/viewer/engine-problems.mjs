@@ -60,13 +60,19 @@ function shortageProblem(error) {
     : new PageProblem("storageShort", { cause: error, detail: neededSize(bytes) });
 }
 
+// A failure ({error, reason}) of the game's files: no room for them, or one that cannot be had. Else null.
+export function filesProblem(result) {
+  const shortage = shortageProblem(result.error);
+  if (shortage) return shortage;
+  if (!downloadProblem(result)) return null;
+  return new PageProblem("downloadFailed", { cause: result.error, detail: result });
+}
+
 export function startProblem(result) {
   if (result?.cannotDraw) return new PageProblem("cannotDraw", { cause: result.cannotDraw });
   if (!result?.error || result.viewer) return null;
-  const shortage = shortageProblem(result.error);
-  if (shortage) return shortage;
-  if (downloadProblem(result))
-    return new PageProblem("downloadFailed", { cause: result.error, detail: result });
+  const files = filesProblem(result);
+  if (files) return files;
   const phase = result.phases?.at(-1)?.phase;
   const why = `${result.error}`.split("\n")[0].replace(/^Error: /, "");
   return new PageProblem("engineFailed", {

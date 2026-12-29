@@ -303,6 +303,12 @@ async function playGame(options) {
   throw gameFailure(window.result, { hosting: hosted !== null });
 }
 
+// Tried again, a game whose files did not come starts anew: a reload shows it as a past game.
+function waysAgain({ kind }) {
+  if (inRoom(params) || !["downloadFailed", "storageShort"].includes(kind)) return {};
+  return { reload: () => location.assign(againAddress(location.href, { start: true })) };
+}
+
 // A new release is told only outside a game, since a reload would end it.
 let playing = false;
 startReleaseNotice({ quiet: () => playing });
@@ -319,5 +325,6 @@ try {
   window.result = { ...window.result, error: error.message };
   const told = error instanceof PageProblem || error.shown; // on a card, or the loading screen
   status.textContent = told ? "" : `error: ${error.message}`;
-  if (error instanceof PageProblem) showPageProblem(error, { leave: wayOut(params) });
+  if (error instanceof PageProblem)
+    showPageProblem(error, { leave: wayOut(params), ...waysAgain(error) });
 }
