@@ -89,7 +89,9 @@ function spriteQuad(x, y, w, h) {
 }
 
 export function createPainter(canvas, assets) {
-  const gl = canvas.getContext("webgl2", { premultipliedAlpha: true, alpha: true });
+  // Flat shapes in the order they are given: a depth buffer would only take memory, several times
+  // the picture's own with the smoothing's samples.
+  const gl = canvas.getContext("webgl2", { premultipliedAlpha: true, alpha: true, depth: false });
   const p = program(gl);
   const buffer = gl.createBuffer();
   const vao = vertexArray(gl, p, buffer);
