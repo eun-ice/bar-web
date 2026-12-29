@@ -271,7 +271,6 @@ local PAGE_LINES = {
 	"^%[net%-player%]",
 	'^%[LoadSoundFile%] could not load sound ".-" from {Unit,Weapon}Def',
 	"^potato .* detected$",
-	"^UpdateWidgetCallIn: bad name: ",
 	"^GameID: ",
 	"^%a+Widget%(%), could not find widget: ",
 	"^ *Part| *Total Time|Time of the last 0%.5s$",
@@ -293,9 +292,16 @@ local function pageLine(message)
 	return false
 end
 
+-- What is printed while the interface loads comes to the chat panel after it. A loaded game's own lines
+-- would soon push that out, a game from a snapshot has none.
+local LOADED = "[bar-web] the interface has loaded"
+
 local function withoutPageLines(method)
+	local loaded = false
 	return function(self, message, ...)
-		if not pageLine(message) then
+		if not loaded then
+			loaded = type(message) == "string" and message:find(LOADED, 1, true) ~= nil
+		elseif not pageLine(message) then
 			return method(self, message, ...)
 		end
 	end
@@ -336,6 +342,7 @@ function Bridge.Attach()
 	Panels.WrapCallIn(handler, "KeyRelease", takeInputBefore)
 	Panels.WrapCallIn(handler, "SelectionChanged", stirBefore)
 	Panels.WrapCallIn(handler, "AddConsoleLine", withoutPageLines)
+	Spring.Echo(LOADED)
 end
 
 Bridge.HandleInput = Input.Handle
