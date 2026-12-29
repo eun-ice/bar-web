@@ -45,7 +45,6 @@ import { censusOf, installCensus } from "../memory/census.mjs";
 import { HOST_PORT, startScriptOf } from "../skirmish/setup.mjs";
 import { lostTo, NOTHING_FOUND, snapshotAhead } from "../snapshot/ahead.mjs";
 import { bakedSetup, commanderToTell, nameToTell } from "../snapshot/baked-setup.mjs";
-import { bringSnapshot } from "../snapshot/find.mjs";
 import {
   argumentsOf,
   describeSetup,
@@ -105,6 +104,7 @@ import {
 } from "./replay-content.mjs";
 import { engineMismatch, requestInfo } from "./replay-link.mjs";
 import { demoBlob, skirmishScript, skirmishSetup } from "./skirmish.mjs";
+import { readSnapshotApart } from "./snapshot-reader.mjs";
 import {
   directoryAt,
   entryUrl,
@@ -897,7 +897,7 @@ async function snapshotStart(manifest, request, { signal, onRead } = {}) {
   const onFailure = (error) => note(`no start from the snapshot: ${errorText(error)}`);
   const options = { phone: request.phone, line, signal, onRead, fetchFn };
   const [snapshot, inputs] = await Promise.all([
-    bringSnapshot(wanted, onFailure, options),
+    readSnapshotApart(wanted, onFailure, options),
     resumedInputs(manifest, request, signal),
   ]);
   if (!snapshot) return { snapshot, refused: true };
