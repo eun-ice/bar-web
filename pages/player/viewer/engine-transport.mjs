@@ -12,6 +12,12 @@ export const FIRST_LATENCY_S = 0.25;
 const MIN_LATENCY_S = 0.05;
 const SPEED_STEPS = [0.5, 2, 8, 32, 128, SEEK_SPEED];
 
+// Whether a run is held on its last frame. One of only the first `frames` is not: there the engine
+// quits by itself, which it cannot do paused a frame before.
+export function heldAtEnd({ live, skirmish, frames }) {
+  return !live && !skirmish && frames === undefined;
+}
+
 function inFlight(speed, perSecond, latency) {
   return speed * perSecond * latency;
 }

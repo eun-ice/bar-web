@@ -4,6 +4,7 @@ import {
   atTarget,
   EngineTransport,
   FIRST_LATENCY_S,
+  heldAtEnd,
   nextLatency,
   SEEK_SPEED,
   seekSpeed,
@@ -170,6 +171,13 @@ test("the replay's end is the larger of the known last frame and the engine's fr
 
 // A recorded replay's transport, its engine at `frame` (the last is 9000).
 const recorded = (frame) => transport(fakeViewer(frame), [], () => 0, true);
+
+test("only a whole replay is held on its last frame", () => {
+  assert.equal(heldAtEnd({}), true);
+  assert.equal(heldAtEnd({ frames: 300 }), false);
+  assert.equal(heldAtEnd({ skirmish: {} }), false);
+  assert.equal(heldAtEnd({ live: {} }), false);
+});
 
 test("a recorded replay ends on its last frame, though the engine simulates on", () => {
   const t = recorded(9500);

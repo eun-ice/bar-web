@@ -48,6 +48,7 @@ import { measuredAfterEnd, setupStep } from "./after-end.mjs";
 import { createViewer, startRendering } from "./create-viewer.mjs";
 import { deadline } from "./deadline.mjs";
 import { desyncNotice } from "./desync-notice.mjs";
+import { heldAtEnd } from "./engine-transport.mjs";
 import { mountEngineUi } from "./engine-ui.mjs";
 import { markFirstPicture } from "./first-picture.mjs";
 import { readGameJson } from "./game-json.mjs";
@@ -436,7 +437,7 @@ async function mountUi(run, page, info) {
     read: run.reads.read,
     // a live battle's line ends at the battle's frame now, which the engine catches up to
     lastFrame: run.live ? () => run.liveBar?.liveFrame ?? 0 : () => run.lastFrame ?? 0,
-    ends: !run.live && !info.options.skirmish,
+    ends: heldAtEnd({ ...run, skirmish: info.options.skirmish }),
     replay: run.replayFile,
     restart: (frame) => location.assign(linkTo(location.href, { frame, camera: null })),
     sound: new URLSearchParams(location.search).get("sound") !== "0", // sound=0: none
@@ -515,6 +516,7 @@ export async function startViewer(manifestUrl, page, options, request = {}, harn
     name: "sim",
   });
   const run = { log: [], phases: [], status: "starting", viewer: null, measured: {} };
+  run.frames = request.frames;
   run.desynced = desyncNotice(() => run.ui?.ui.toasts);
   run.panelFiles = panelFilesOf(request);
   run.loadScreen = mountLoadScreen(document.body, headingOfReplay(request.info), {
