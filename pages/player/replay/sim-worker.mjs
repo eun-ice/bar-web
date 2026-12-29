@@ -784,7 +784,7 @@ async function startAhead(request, signals) {
   engineAhead(manifest);
   tellCompiled(manifest);
   const inputs = await setupInputs(manifest, request, { ahead: signals.map });
-  const bring = (signal) => snapshotStart(manifest, request, signal);
+  const bring = (options) => snapshotStart(manifest, request, options);
   return { inputs, beside: snapshotBeside(bring, signals.choice) };
 }
 
@@ -803,7 +803,7 @@ const retried = (ask) => (contentAhead ? ask().catch(ask) : ask());
 
 async function startFromAhead(request) {
   const { inputs, beside } = await contentAhead.take(request.setup);
-  return orLoad(beside.taken(), () => inputs);
+  return orLoad(await beside.taken(), () => inputs);
 }
 
 // A snapshot costs a start more download than a load: without a card before it, only who asks for one waits.
@@ -871,17 +871,17 @@ async function findSnapshotOf(manifest, request) {
 }
 
 // (snapshot/beside.mjs) A start from the data host's snapshot of this game, its files opened.
-async function snapshotStart(manifest, request, signal) {
+async function snapshotStart(manifest, request, { signal, onRead } = {}) {
   const wanted = await findSnapshotOf(manifest, request);
   if (!wanted) return NOTHING_FOUND;
   const onFailure = (error) => note(`no start from the snapshot: ${errorText(error)}`);
-  const snapshot = await bringSnapshot(wanted, onFailure, { phone: request.phone, line, signal });
+  const options = { phone: request.phone, line, signal, onRead };
+  const [snapshot, inputs] = await Promise.all([
+    bringSnapshot(wanted, onFailure, options),
+    resumedInputs(manifest, request, signal),
+  ]);
   if (!snapshot) return { snapshot, refused: true };
-  const inputs = withMapParts(
-    await resumedInputs(manifest, request, signal),
-    snapshot.state.pieces,
-  );
-  return { inputs, snapshot, refused: false };
+  return { inputs: withMapParts(inputs, snapshot.state.pieces), snapshot, refused: false };
 }
 
 // `found` as snapshotStart answers it, or the load with the files that `load` brings.

@@ -1,42 +1,80 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { NOTHING_FOUND, snapshotBeside } from "./beside.mjs";
+import { NOTHING_FOUND, restMs, snapshotBeside, WAIT_MS } from "./beside.mjs";
 
 const FOUND = { snapshot: "snapshot", refused: false };
 const turn = () => new Promise((resolve) => setImmediate(resolve));
 
-function besideWith(answer) {
-  const control = new AbortController();
-  let given;
-  const bring = (signal) => {
-    given = signal;
-    return answer;
+// A download of which `share` has come after `elapsedMs`. The test settles it, and ends the wait.
+function download({ share = 0, elapsedMs = 0 } = {}) {
+  const card = new AbortController();
+  const answer = Promise.withResolvers();
+  const waits = [];
+  let ms = 0;
+  let signal;
+  const bring = (options) => {
+    signal = options.signal;
+    options.onRead(share);
+    return answer.promise;
   };
-  const beside = snapshotBeside(bring, control.signal);
-  return { beside, control, given: () => given };
+  const wait = (limit) => new Promise((resolve) => waits.push({ limit, resolve }));
+  const beside = snapshotBeside(bring, card.signal, { now: () => ms, wait });
+  ms = elapsedMs;
+  return { beside, card, answer, waits, ended: () => signal.aborted };
 }
 
-test("a snapshot that is there is taken", async () => {
-  const { beside, given } = besideWith(Promise.resolve(FOUND));
-  await turn();
-  assert.equal(beside.taken(), FOUND);
-  assert.equal(given().aborted, false);
+test("the rest is reckoned by the pace so far", () => {
+  assert.equal(restMs(0.75, 9000), 3000);
+  assert.equal(restMs(1, 9000), 0);
+  assert.equal(restMs(0, 9000), Number.POSITIVE_INFINITY);
 });
 
-test("one still on its way is not waited for, and its download ends", () => {
-  const { beside, given } = besideWith(new Promise(() => {}));
-  assert.equal(beside.taken(), NOTHING_FOUND);
-  assert.equal(given().aborted, true);
+test("a snapshot that is there is taken at once", async () => {
+  const { beside, answer, waits, ended } = download();
+  answer.resolve(FOUND);
+  await turn();
+  assert.equal(await beside.taken(), FOUND);
+  assert.deepEqual([waits.length, ended()], [0, false]);
+});
+
+test("a rest of more than 3 s is not waited for, and the download ends", async () => {
+  const { beside, waits, ended } = download({ share: 0.7, elapsedMs: 9000 });
+  assert.equal(await beside.taken(), NOTHING_FOUND);
+  assert.deepEqual([waits.length, ended()], [0, true]);
+});
+
+test("one of which nothing has come is not waited for", async () => {
+  const { beside, ended } = download({ elapsedMs: 100 });
+  assert.equal(await beside.taken(), NOTHING_FOUND);
+  assert.equal(ended(), true);
+});
+
+test("a rest of 3 s is waited for", async () => {
+  const { beside, answer, ended } = download({ share: 0.75, elapsedMs: 9000 });
+  const taken = beside.taken();
+  answer.resolve(FOUND);
+  assert.equal(await taken, FOUND);
+  assert.equal(ended(), false);
+});
+
+test("the wait ends after 3 s, and the download with it", async () => {
+  const { beside, waits, ended } = download({ share: 0.9, elapsedMs: 9000 });
+  const taken = beside.taken();
+  assert.equal(waits[0].limit, WAIT_MS);
+  waits[0].resolve();
+  assert.equal(await taken, NOTHING_FOUND);
+  assert.equal(ended(), true);
+});
+
+test("a download that fails ends the wait", async () => {
+  const { beside, answer } = download({ share: 0.9, elapsedMs: 9000 });
+  const taken = beside.taken();
+  answer.reject(new Error("no network"));
+  assert.equal(await taken, NOTHING_FOUND);
 });
 
 test("another choice on the card ends the download", () => {
-  const { control, given } = besideWith(new Promise(() => {}));
-  control.abort();
-  assert.equal(given().aborted, true);
-});
-
-test("a failed download is nothing found", async () => {
-  const { beside } = besideWith(Promise.reject(new Error("no network")));
-  await turn();
-  assert.equal(beside.taken(), NOTHING_FOUND);
+  const { card, ended } = download();
+  card.abort();
+  assert.equal(ended(), true);
 });

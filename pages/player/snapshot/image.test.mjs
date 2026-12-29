@@ -74,6 +74,17 @@ test("an image gives back the files and the rest of the head", async () => {
   assert.deepEqual(image.streams, [{ fd: 3 }]);
 });
 
+test("it is told how much of the memory has come", async () => {
+  const parts = imageParts(copyMemory(memoryWith(40, [0, 1, 20, 21])), {});
+  const shares = [];
+  await readImage(
+    streamOf(parts),
+    () => new Uint8Array(40 * PAGE_BYTES),
+    (share) => shares.push(share),
+  );
+  assert.deepEqual(shares, [0.5, 1]);
+});
+
 test("an image that ends too early is refused", async () => {
   const parts = imageParts(copyMemory(memoryWith(4, [2])), {});
   await assert.rejects(
