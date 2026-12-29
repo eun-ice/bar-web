@@ -35,6 +35,7 @@ export interface ScriptEntry {
   source?: string;
   code?: string; // an inline script's text, read as if it were at `out`
   define?: Record<string, string>;
+  plain?: boolean; // an inline script that is no module
   salt?: string; // hashed into its name with its bytes (a worker's policy)
 }
 
@@ -230,7 +231,7 @@ export class SiteBundler {
       outExtension: { ".js": extension },
       bundle: true,
       splitting: true,
-      format: "esm",
+      format: entry.plain ? "iife" : "esm",
       minify: true,
       target: targetOf(entry.source),
       chunkNames: CHUNKS,

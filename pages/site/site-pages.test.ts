@@ -53,6 +53,19 @@ test("a script marked data-inline stays in the page, bundled, and is no file", a
   assert.deepEqual([page.code, [...bundler.files.keys()]], [[], []]);
 });
 
+test("a script marked to come first is bundled into a plain one", async () => {
+  const root = tempTree({
+    [`${P}/w/index.html`]:
+      '<!doctype html><script type="module" data-inline="first">import "./early.mjs";</script>',
+    [`${P}/w/early.mjs`]: "fetch('/x');",
+  });
+  const page = await new PageBuilder(root, new SiteBundler(root)).page(`${P}/w/index.html`);
+  assert.equal(
+    page.html,
+    '<!doctype html><script data-inline="first">(()=>{fetch("/x");})();</script>',
+  );
+});
+
 test("stylesheets and icons are linked by their hashed names", async () => {
   const { page } = await built();
   assert.match(page.html, /href="\/code\/ui\/ui-[A-Z2-7]{8}\.css"/);

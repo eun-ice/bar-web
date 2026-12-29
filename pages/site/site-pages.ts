@@ -66,7 +66,9 @@ export class PageBuilder {
     let inline = 0;
     for (const script of moduleScripts(html)) {
       if (script.inline) {
-        const entry = { out: inlineName(page, ++inline), code: script.code ?? "", define };
+        const code = script.code ?? "";
+        const n = script.first ? 0 : ++inline; // the page's files are numbered without it
+        const entry = { out: inlineName(page, n), code, define, plain: script.first };
         const text = await this.bundler.inlineScript(entry);
         replacements.set(script.tag, inlineScriptTag(text, script));
         continue;

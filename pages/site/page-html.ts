@@ -10,6 +10,8 @@ export interface ModuleScript {
   async: boolean;
   renderBlocking: boolean; // blocking="render": the page is not drawn before it has run
   inline: boolean; // data-inline: the built page carries it, for a script that must run at once
+  first: boolean; // data-inline="first": and as a plain script, which runs before what is below it
+  entry: boolean; // data-entry: the page's own script, which it cannot start without
 }
 
 export interface InlineStyle {
@@ -38,16 +40,20 @@ const hasFlag = (attributes: string, name: string) =>
 // A block of data (the built pages' configuration, site-hints.ts): no script, so nothing loads.
 const isData = (attributes: string) => attribute(attributes, "type") === "application/json";
 
-// A classic script would not be bundled, so it is refused.
+// A classic script would not be bundled, so it is refused, but for the one the build made.
 export function moduleScripts(html: string): ModuleScript[] {
   const scripts = [...html.matchAll(SCRIPT)].filter(([, attributes = ""]) => !isData(attributes));
   return scripts.map(([tag, attributes = "", body = ""]) => {
-    if (attribute(attributes, "type") !== "module") throw new Error(`not a module script: ${tag}`);
+    const first = attribute(attributes, "data-inline") === "first";
+    if (!first && attribute(attributes, "type") !== "module")
+      throw new Error(`not a module script: ${tag}`);
     const src = attribute(attributes, "src");
     const flags = {
       async: hasFlag(attributes, "async"),
       renderBlocking: attribute(attributes, "blocking") === "render",
       inline: hasFlag(attributes, "data-inline"),
+      first,
+      entry: hasFlag(attributes, "data-entry"),
     };
     return src === undefined ? { tag, code: body, ...flags } : { tag, src, ...flags };
   });
@@ -91,14 +97,18 @@ export function asksWithCredentials(link: Link): boolean {
 
 export function scriptTag(
   src: string,
-  { async = false, renderBlocking = false }: { async?: boolean; renderBlocking?: boolean } = {},
+  { async = false, renderBlocking = false, entry = false }: Partial<ModuleScript> = {},
 ): string {
-  const flags = `${async ? " async" : ""}${renderBlocking ? ' blocking="render"' : ""}`;
+  const flags = `${async ? " async" : ""}${renderBlocking ? ' blocking="render"' : ""}${entry ? " data-entry" : ""}`;
   return `<script type="module"${flags} src="${src}"></script>`;
 }
 
-export function inlineScriptTag(code: string, { async = false }: { async?: boolean } = {}): string {
+export function inlineScriptTag(
+  code: string,
+  { async = false, first = false }: Partial<ModuleScript> = {},
+): string {
   if (/<\/script|<!--/i.test(code)) throw new Error("a script that would end its own tag");
+  if (first) return `<script data-inline="first">${code}</script>`;
   return `<script type="module"${async ? " async" : ""}>${code}</script>`;
 }
 

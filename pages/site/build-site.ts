@@ -40,6 +40,7 @@ import { CODE, OPTIONAL_PAGES, type PageName, redirectsFile } from "./site-layou
 import {
   basePolicy,
   HARDENING,
+  KIND_PAGES,
   PAGE_PATHS,
   type PageKind,
   pagePolicy,
@@ -108,6 +109,16 @@ function everyResponse(indexable: boolean): string[] {
 
 // The hashes of the pages' inline scripts, by the page's kind.
 export type InlineScripts = Partial<Record<PageKind, string[]>>;
+
+// `html`: a page's HTML by its name, "" for one the site has not.
+function inlineScripts(html: (page: PageName) => string): InlineScripts {
+  const hashes = (names: PageName[]) => [
+    ...new Set(names.flatMap((name) => inlineScriptHashes(html(name)))),
+  ];
+  return Object.fromEntries(
+    Object.entries(KIND_PAGES).map(([kind, names]) => [kind, hashes(names)]),
+  );
+}
 
 // A page's own address allows its inline scripts, its code's paths have no use for them.
 function pageRules(site: SiteConfig, inline: InlineScripts): string[] {
@@ -276,21 +287,19 @@ export async function configureSite(
   const config = (release?: string) => siteConfig({ ...fields, engine, release });
   const files = readTree(out);
   const configured = config(releaseOf(files, config()));
-  for (const [path, html] of configuredPages(files, build.pages, configured, {
+  const pages = configuredPages(files, build.pages, configured, {
     online,
     origin,
     card: build.card,
-  }))
-    writeFileSync(join(out, path), html);
+  });
+  for (const [path, html] of pages) writeFileSync(join(out, path), html);
   writeFileSync(join(out, "site.json"), configured);
   mkdirSync(join(out, "debug"), { recursive: true });
   writeFileSync(join(out, "debug/config.json"), '{"enabled":false}\n'); // asked on every load
   const placed = keptLayoutProblems(siteFiles(out));
   if (placed.length > 0) throw new Error(`kept for good wrongly: ${placed.join("; ")}`);
   const hashed = siteFiles(out).filter(isHashed);
-  const inline = {
-    watch: inlineScriptHashes(readFileSync(join(out, build.pages.watch.path), "utf8")),
-  };
+  const inline = inlineScripts((name) => pages.get(build.pages[name].path) ?? "");
   writeFileSync(
     join(out, "_headers"),
     headersFile(hashed, JSON.parse(configured), !!origin, inline),

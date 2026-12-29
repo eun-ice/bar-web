@@ -3,7 +3,7 @@
 import { DEFAULT_RELAY, LIVE_CONTENT } from "../shared/online-use.mjs";
 import { namedOrigins, type SiteConfig } from "../shared/site-config.mjs";
 import { BEACON, BEACON_REPORTS } from "../usage/web-analytics.mjs";
-import { CODE, SITE_PAGES } from "./site-layout.ts";
+import { CODE, type PageName, SITE_PAGES } from "./site-layout.ts";
 
 export type PageKind = "landing" | "watch" | "engine" | "online";
 type Directives = Record<string, string[]>;
@@ -33,6 +33,14 @@ export const PAGE_PATHS: Record<PageKind, string[]> = {
     SITE_PAGES.games.address,
     `/${CODE}/player/spectate/*`,
   ],
+};
+
+// The pages at a kind's addresses.
+export const KIND_PAGES: Record<PageKind, PageName[]> = {
+  landing: ["landing"],
+  watch: ["watch"],
+  engine: ["engine", "skirmish"],
+  online: ["online", "room", "games"],
 };
 
 // BAR online uses the hosted relay (tools/bar-relay) and bar-live, or the bridge and gateway on

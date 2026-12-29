@@ -45,6 +45,21 @@ test("an inline script is named by the hash of exactly what its tag holds", () =
   ]);
 });
 
+test("a script that comes first is a plain one in the built page, and read again as such", () => {
+  const html = inlineScriptTag("watch()", { first: true });
+  assert.equal(html, '<script data-inline="first">watch()</script>');
+  assert.equal(moduleScripts(html)[0]?.code, "watch()");
+  assert.equal(inlineScriptHashes(html).length, 1);
+});
+
+test("the page's own script keeps its mark", () => {
+  const [script] = moduleScripts('<script type="module" data-entry src="p.mjs"></script>');
+  assert.equal(
+    scriptTag("p-HASH.mjs", script),
+    '<script type="module" data-entry src="p-HASH.mjs"></script>',
+  );
+});
+
 test("an inline script that would end its own tag is refused", () => {
   assert.throws(() => inlineScriptTag('x = "</script>"'), /end its own tag/);
 });
