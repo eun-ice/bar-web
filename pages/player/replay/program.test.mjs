@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { createLine } from "./line.mjs";
 import { compileAhead, programBytesOf, programLoader, programRequest } from "./program.mjs";
@@ -123,4 +124,40 @@ test("the program is fetched with the hash the manifest names", async () => {
 
 test("a manifest without the program's hash asks for it without one", () => {
   assert.deepEqual(programRequest({ wasm: URL_ }), {});
+});
+
+// Loads a program whose hash is known, where the tries end in `answers`: an Error, or bytes.
+async function loadChecked(good, ...answers) {
+  const integrity = `sha256-${createHash("sha256").update(good).digest("base64")}`;
+  const asked = [];
+  const fetchFn = async (_url, request) => {
+    asked.push(request.integrity ? "checked by the browser" : (request.cache ?? "plain"));
+    const answer = answers.length > 1 ? answers.shift() : answers[0];
+    if (answer instanceof Error) throw answer;
+    return new Response(answer);
+  };
+  const wasm = { instantiate: async () => PROGRAM };
+  const options = { line: createLine(), sleep: async () => {}, fetchFn, wasm };
+  const { instantiateWasm, failed } = programLoader(URL_, { ...options, request: { integrity } });
+  const received = new Promise((resolve) => instantiateWasm({}, resolve));
+  return { asked, result: await Promise.race([received, failed]).catch((error) => error) };
+}
+
+const REFUSED = new TypeError("Failed to fetch");
+
+test("a program that came damaged is asked for past the browser's cache", async () => {
+  const { asked, result } = await loadChecked("program", REFUSED, "progrbm", REFUSED, "program");
+  assert.deepEqual(asked, ["checked by the browser", "plain", "reload", "reload"]);
+  assert.equal(result, "instance");
+});
+
+test("a program whose connection dropped may still come from the browser's cache", async () => {
+  const { asked, result } = await loadChecked("program", REFUSED, REFUSED, "program");
+  assert.deepEqual(asked, ["checked by the browser", "plain", "plain"]);
+  assert.equal(result, "instance");
+});
+
+test("a program that stays damaged is given up, and the failure says so", async () => {
+  const { result } = await loadChecked("program", REFUSED, "progrbm");
+  assert.equal(result.reason, "content");
 });

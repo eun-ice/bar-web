@@ -29,10 +29,23 @@ const isProgramsFault = (error) =>
   error instanceof WebAssembly.RuntimeError ||
   error instanceof RangeError; // no memory for it
 
-async function instantiate(url, imports, { fetchFn, wasm, request }) {
+const sha256Of = async (bytes) =>
+  btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))));
+
+// The program's bytes. Those that are not the program say so, which the browser's own check does not.
+async function checkedBytes(response, integrity) {
+  const bytes = await response.arrayBuffer();
+  const actual = `sha256-${await sha256Of(bytes)}`;
+  if (actual === integrity) return bytes;
+  const step = "verifying the engine program";
+  throw new AttemptError(`content hash ${actual}`, { reason: "content", step });
+}
+
+async function instantiate(url, imports, { fetchFn, wasm, request, ownCheck }) {
   try {
     const response = await fetchFn(url, request);
     checkStatus(response);
+    if (ownCheck) return await wasm.instantiate(await checkedBytes(response, ownCheck), imports);
     // a server without the type: the browser refuses to compile it while it comes
     return response.headers.get("content-type") === "application/wasm"
       ? await wasm.instantiateStreaming(response, imports)
@@ -42,6 +55,15 @@ async function instantiate(url, imports, { fetchFn, wasm, request }) {
     const step = "loading the engine program";
     throw new AttemptError(cause?.message ?? String(cause), { reason: "network", step, cause });
   }
+}
+
+// How the program is asked for after a try that failed with `error`. The browser words a wrong
+// program as a lost connection, so its bytes are checked here from then on, and once they are known to
+// be wrong the browser's cache, which may have kept them, is passed by.
+function requestAfter(error, { request, ownCheck = request.integrity }) {
+  if (!ownCheck) return { request };
+  const damaged = error.reason === "content" || request.cache === "reload";
+  return { request: damaged ? { cache: "reload" } : {}, ownCheck };
 }
 
 // The program, fetched and compiled while something else is waited for: programLoader's `compiled`.
@@ -74,8 +96,13 @@ export function programLoader(url, options) {
   });
   failed.catch(() => {}); // whoever waits for the engine hears it
   const instantiateWasm = (imports, receive) => {
-    const load = () =>
-      persist(() => instantiate(url, imports, { fetchFn, wasm, request }), persisting);
+    let asking = { request };
+    const once = () => instantiate(url, imports, { fetchFn, wasm, ...asking });
+    const onRetry = (failure) => {
+      asking = requestAfter(failure.error, asking);
+      persisting.onRetry?.(failure);
+    };
+    const load = () => persist(once, { ...persisting, onRetry });
     Promise.resolve(compiled)
       .then((module) => (module ? instantiateCompiled(module, imports, wasm) : load()))
       .then(({ instance, module }) => {
