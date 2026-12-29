@@ -28,6 +28,7 @@ function continues({ headers }, from, whole) {
   );
 }
 
+// The store owns each chunk it is given.
 // store: {open(entry) -> {write, finish() -> bytes, close}}; `onBytes(n)` hears the bytes that
 // came, and a negative count for those thrown away.
 export function createParts(entry, store, { limit, onBytes }) {
@@ -60,11 +61,12 @@ export function createParts(entry, store, { limit, onBytes }) {
       sink = await store.open(entry);
     },
     write(chunk) {
-      if (received + chunk.length > limit)
+      const { length } = chunk; // the store may let go of the chunk
+      if (received + length > limit)
         throw wrong(`more than ${limit} bytes`, { step: "reading the response", retry: false });
       sink.write(chunk);
-      received += chunk.length;
-      onBytes(chunk.length);
+      received += length;
+      onBytes(length);
     },
     finish() {
       const { total } = whole ?? {};

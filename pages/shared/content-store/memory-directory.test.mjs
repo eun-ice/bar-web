@@ -51,3 +51,14 @@ test("a listing names files and directories", async () => {
     ["maps", "directory"],
   ]);
 });
+
+test("a file keeps what was written though the writer lets go of its bytes", async () => {
+  const root = memoryDirectory();
+  const handle = await root.getFileHandle("a", { create: true });
+  const access = await handle.createSyncAccessHandle();
+  const bytes = new TextEncoder().encode("text");
+  access.write(bytes);
+  bytes.buffer.transfer(0);
+  access.close();
+  assert.equal(await read(root, "a"), "text");
+});

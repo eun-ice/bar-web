@@ -1,40 +1,60 @@
 // A download (download.mjs) kept in memory: a file on its way into a pack, or one read once.
 
+import { letGo } from "../../../renderer/ts/scene/dist/reader/let-go.js";
 import { downloadFile } from "./download.mjs";
-import { bundleProblem, problemWith } from "./verify-file.mjs";
+import { bundleProblem, problemWith, sizeProblem } from "./verify-file.mjs";
 
 export function memoryStore({ full = false } = {}) {
-  let chunks = [];
+  let into;
   return {
-    async open() {
-      chunks = [];
-      let size = 0;
-      return {
-        write(chunk) {
-          chunks.push(chunk);
-          size += chunk.length;
-        },
-        finish: () => size,
-        close() {},
-      };
+    async open({ size }) {
+      into = size === undefined ? pieces() : whole(size);
+      return { write: into.write, finish: into.size, close() {} };
     },
     async verify(entry, written) {
-      const problem = await problemWith(new File(chunks, "download"), entry, written, { full });
-      return problem ?? (entry.bundle ? bundleProblem(joined(chunks), entry.bundle.sha256) : null);
+      if (entry.bundle)
+        return sizeProblem(written, entry) ?? bundleProblem(into.bytes(), entry.bundle.sha256);
+      return problemWith(new File([into.bytes()], "download"), entry, written, { full });
     },
-    bytes: () => joined(chunks),
+    bytes: () => into.bytes(),
   };
 }
 
-function joined(chunks) {
-  if (chunks.length === 1) return chunks[0];
-  const bytes = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
-  let at = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, at);
-    at += chunk.length;
-  }
-  return bytes;
+// A file of a known size is put together as it comes, so that it is held only once.
+function whole(size) {
+  const bytes = new Uint8Array(size);
+  let end = 0;
+  return {
+    write(chunk) {
+      bytes.set(chunk, end);
+      end += chunk.length;
+      letGo(chunk);
+    },
+    size: () => end,
+    bytes: () => bytes.subarray(0, end),
+  };
+}
+
+function pieces() {
+  let chunks = [];
+  let size = 0;
+  return {
+    write(chunk) {
+      chunks.push(chunk);
+      size += chunk.length;
+    },
+    size: () => size,
+    bytes() {
+      if (chunks.length > 1) chunks = [joined(chunks, size)];
+      return chunks[0] ?? new Uint8Array();
+    },
+  };
+}
+
+function joined(chunks, size) {
+  const bytes = whole(size);
+  for (const chunk of chunks) bytes.write(chunk);
+  return bytes.bytes();
 }
 
 // A file the load needs beside its game files. options: downloadFile's.

@@ -17,6 +17,7 @@
 // Where the browser refuses the file system the files are in memory (storage-root.mjs).
 // Runs in a worker: it writes through synchronous access handles.
 
+import { letGo } from "../../../renderer/ts/scene/dist/reader/let-go.js";
 import {
   BY_STAMP,
   CONTENT,
@@ -266,6 +267,7 @@ async function opfsStore(dir, at, { full }) {
           end += written;
           if (written < chunk.length)
             throw new DOMException("the browser's storage is full", "QuotaExceededError");
+          letGo(chunk);
         },
         finish() {
           access.flush();
@@ -385,6 +387,7 @@ async function downloadBundle(entry, run) {
   const { sha256, members } = entry.bundle;
   const rows = members.map(([md5, offset, length]) => [poolPath(md5), md5, offset, length]);
   await storePack(run.dir, await packsOf(run.dir), sha256, [store.bytes()], rows);
+  letGo(store.bytes());
 }
 
 async function fetchInto(

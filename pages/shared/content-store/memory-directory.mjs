@@ -22,7 +22,7 @@ function writer(files, name) {
       chunks.length = 0;
     },
     write(chunk) {
-      chunks.push(chunk);
+      chunks.push(chunk.slice()); // taken now, as a file on the disk does
       return chunk.length;
     },
     flush() {},

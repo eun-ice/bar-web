@@ -30,15 +30,20 @@ async function trailerProblem(file, entry) {
   return null;
 }
 
+export function sizeProblem(size, entry) {
+  if (entry.size !== undefined && size !== entry.size)
+    return `got ${size} bytes, expected ${entry.size}`;
+  return size === 0 ? "the file is empty" : null;
+}
+
 // null when `file` is what the entry says, else a sentence saying what is wrong.
 // A pool file's end is checked against the package's CRC-32 and size (finds a cut-short file
 // or another file under the name); `full` also inflates it and compares the MD5 with the
 // name, which reads the whole file and costs time.
 export async function problemWith(file, entry, written, { full = false } = {}) {
   if (file.size !== written) return `stored ${file.size} bytes but wrote ${written}`;
-  if (entry.size !== undefined && file.size !== entry.size)
-    return `got ${file.size} bytes, expected ${entry.size}`;
-  if (file.size === 0) return "the file is empty";
+  const problem = sizeProblem(file.size, entry);
+  if (problem) return problem;
   if (entry.sha256 !== undefined) return bundleProblem(await file.arrayBuffer(), entry.sha256);
   if (entry.md5 === undefined) return null;
   const trailer = await trailerProblem(file, entry);
