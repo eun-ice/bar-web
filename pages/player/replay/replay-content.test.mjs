@@ -263,6 +263,11 @@ test("the plan and the question before it count all that is downloaded: bundles,
   assert.equal(plans[0].bytes, 110);
   assert.equal(plans[0].backgroundBytes, 5);
   assert.equal((await contentToDownload(source, wanted)).bytes, 110);
+  const picturesOf = async ({ sdpFiles }) => [{ path: "picture", size: sdpFiles.length }];
+  assert.equal(
+    (await contentToDownload(source, wanted, picturesOf)).entries.at(-1).path,
+    "picture",
+  );
 });
 
 const wantedOf = async (host) => {

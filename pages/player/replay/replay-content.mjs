@@ -225,11 +225,15 @@ function markCounted(entries, bundles) {
 const aheadFetched = (plan) => (plan.bundles.length > 0 ? plan.bundles : plan.ahead);
 
 // What a lazy start would download on this device, before anything is: also what comes while the
-// engine loads and once the game runs.
-export async function contentToDownload(source, setup) {
+// engine loads and once the game runs. `picturesOf({sdpFiles, copies})`: the entries of what the page
+// fetches by itself (viewer/start-pictures.mjs).
+export async function contentToDownload(source, setup, picturesOf = async () => []) {
   const plan = await gamePlan(source, setup, true);
   const { background, later = [] } = plan;
-  return source.missing([...aheadFetched(plan), ...background, ...later, mapEntry(setup)]);
+  const { sdpFiles } = plan.game;
+  const pictures = await picturesOf({ sdpFiles, copies: copyEntries(sdpFiles, plan.smaller) });
+  const packed = [...aheadFetched(plan), ...background, ...later];
+  return source.missing([...packed, mapEntry(setup), ...pictures]);
 }
 
 // What a lazy start needs, before anything of it is downloaded: `all` its entries and, of them,

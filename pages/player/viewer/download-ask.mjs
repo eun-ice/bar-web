@@ -25,6 +25,7 @@ import {
   remember,
   SKIP_BELOW_BYTES,
 } from "./download-notice.mjs";
+import { startPictures } from "./start-pictures.mjs";
 
 const sumOf = (entries) => entries.reduce((n, { size }) => n + (size ?? 0), 0);
 
@@ -38,8 +39,11 @@ async function engineMissing(manifest, manifestUrl, dir) {
 const contentSource = async (source, dir) =>
   lookupSource(source.base, await openContent(dir), storeFetch(source));
 
-async function contentMissing(content, dir) {
-  const missing = await contentToDownload(await contentSource(content.source, dir), content.setup);
+async function contentMissing({ setup, ...content }, dir) {
+  const source = await contentSource(content.source, dir);
+  const missing = await contentToDownload(source, setup, (game) =>
+    startPictures(source, setup, game),
+  );
   return { bytes: missing.bytes, stored: missing.storedFiles > 0 };
 }
 
