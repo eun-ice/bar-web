@@ -1,4 +1,4 @@
-# recoil: 2026.09.03 with its series..web/light-join-snapshot
+# recoil: 2026.09.03 with its series..web/light-join-all
 # Written by scripts/engine-patches.sh export-light; applied by scripts/engine-patches.sh apply.
 
 diff --git a/rts/Game/CMakeLists.txt b/rts/Game/CMakeLists.txt
@@ -2131,10 +2131,10 @@ index 51e8d79f4ab6ed60159ea00acdd4e0f4a0e2d00c..658963861004e640bb92a778e629fe82
  
 diff --git a/rts/System/FileSystem/Archives/GzipFile.cpp b/rts/System/FileSystem/Archives/GzipFile.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..6e6f0dc42cada4a817ac0c1089b8e1a1889ad11a
+index 0000000000000000000000000000000000000000..5e06046b8997b05faab847347305852e9972b5ad
 --- /dev/null
 +++ b/rts/System/FileSystem/Archives/GzipFile.cpp
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,109 @@
 +/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
 +
 +#include "GzipFile.h"
@@ -2145,41 +2145,52 @@ index 0000000000000000000000000000000000000000..6e6f0dc42cada4a817ac0c1089b8e1a1
 +#include <unistd.h>
 +#include <zlib.h>
 +
-+static bool ReadRawFile(const std::string& path, std::vector<std::uint8_t>& bytes)
-+{
-+	const int file = open(path.c_str(), O_RDONLY);
++namespace {
 +
-+	if (file < 0)
-+		return false;
++// Nearly every pool file fits; a large one is read in pieces, since every thread holds a window.
++constexpr size_t WINDOW = 256 * 1024;
 +
-+	size_t have = 0;
-+	ssize_t got = 0;
++class PieceReader {
++public:
++	PieceReader(const std::string& path, size_t window): file(open(path.c_str(), O_RDONLY)), bytes(window) {}
++	~PieceReader() { if (file >= 0) close(file); }
 +
-+	// a read that gets less than it asked for has met the end
-+	while ((got = read(file, bytes.data() + have, bytes.size() - have)) > 0) {
-+		have += got;
-+
-+		if (have < bytes.size())
-+			break;
-+
-+		bytes.resize(bytes.size() * 2);
++	/// the next piece of the file, empty at its end
++	bool Next()
++	{
++		const ssize_t got = (file >= 0 && !ended)? read(file, bytes.data(), bytes.size()): 0;
++		have = std::max<ssize_t>(got, 0);
++		ended = (have < bytes.size()); // a read that gets less than it asked for has met the end
++		return (file >= 0 && got >= 0);
 +	}
 +
-+	close(file);
-+	bytes.resize(have);
-+	return (got >= 0);
-+}
++	std::uint8_t* Data() { return bytes.data(); }
++	size_t Size() const { return have; }
++private:
++	int file;
++	std::vector<std::uint8_t> bytes;
++	size_t have = 0;
++	bool ended = false;
++};
 +
-+static bool IsGzip(const std::uint8_t* bytes, size_t size)
++// Makes sure that there is input, reading the next piece if there is none left. False: an error.
++bool Refill(PieceReader& in, z_stream& zs)
 +{
-+	return (size >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b);
++	if (zs.avail_in > 0)
++		return true;
++	if (!in.Next())
++		return false;
++
++	zs.next_in = in.Data();
++	zs.avail_in = in.Size();
++	return true;
 +}
 +
-+static int InflateMembers(std::vector<std::uint8_t>& in, std::vector<std::uint8_t>& out)
++int Inflate(PieceReader& in, std::vector<std::uint8_t>& out)
 +{
 +	z_stream zs = {};
-+	zs.next_in = in.data();
-+	zs.avail_in = in.size();
++	zs.next_in = in.Data();
++	zs.avail_in = in.Size();
 +	zs.next_out = out.data();
 +	zs.avail_out = out.size();
 +
@@ -2188,38 +2199,57 @@ index 0000000000000000000000000000000000000000..6e6f0dc42cada4a817ac0c1089b8e1a1
 +
 +	int ret = Z_OK;
 +
-+	do {
-+		ret = inflate(&zs, Z_FINISH);
-+	} while (ret == Z_STREAM_END && zs.avail_out > 0 && IsGzip(zs.next_in, zs.avail_in) && inflateReset(&zs) == Z_OK);
++	// a full buffer is enough, as it is for gzread()
++	while (zs.avail_out > 0 && Refill(in, zs) && zs.avail_in > 0) {
++		ret = inflate(&zs, Z_NO_FLUSH);
++
++		if (ret == Z_STREAM_END)
++			inflateReset(&zs); // another member may follow
++		else if (ret != Z_OK)
++			break;
++	}
 +
 +	const int size = out.size() - zs.avail_out;
 +	inflateEnd(&zs);
-+
-+	// a full buffer is enough, as it is for gzread()
 +	return ((ret == Z_STREAM_END || zs.avail_out == 0)? size: -1);
++}
++
++int Copy(PieceReader& in, std::vector<std::uint8_t>& out)
++{
++	size_t size = 0;
++
++	do {
++		const size_t part = std::min(in.Size(), out.size() - size);
++		std::copy_n(in.Data(), part, out.begin() + size);
++		size += part;
++	} while (size < out.size() && in.Next() && in.Size() > 0);
++
++	return size;
++}
++
++bool IsGzip(PieceReader& in)
++{
++	return (in.Size() >= 2 && in.Data()[0] == 0x1f && in.Data()[1] == 0x8b);
++}
++
 +}
 +
 +int ReadGzipFile(const std::string& path, std::vector<std::uint8_t>& out)
 +{
 +	// room for a file that did not get smaller by packing, and one byte to see the end
-+	std::vector<std::uint8_t> in(compressBound(out.size()) + 32);
++	PieceReader in(path, std::min<size_t>(compressBound(out.size()) + 32, WINDOW));
 +
-+	if (!ReadRawFile(path, in))
++	if (!in.Next())
 +		return -1;
 +
-+	if (IsGzip(in.data(), in.size()))
-+		return InflateMembers(in, out);
-+
-+	const size_t size = std::min(in.size(), out.size());
-+	std::copy_n(in.begin(), size, out.begin());
-+	return size;
++	return (IsGzip(in)? Inflate(in, out): Copy(in, out));
 +}
 diff --git a/rts/System/FileSystem/Archives/GzipFile.h b/rts/System/FileSystem/Archives/GzipFile.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..79c829d56467f76551e14a1916897616ad14b21b
+index 0000000000000000000000000000000000000000..a9f6374444088bcffd13632504e37d632d14d617
 --- /dev/null
 +++ b/rts/System/FileSystem/Archives/GzipFile.h
-@@ -0,0 +1,18 @@
+@@ -0,0 +1,19 @@
 +/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
 +
 +#pragma once
@@ -2232,8 +2262,9 @@ index 0000000000000000000000000000000000000000..79c829d56467f76551e14a1916897616
 + * Reads the whole file <path> into <out>, whose size is the unpacked file's, as gzread() would: one or
 + * more gzip members are unpacked, any other file is taken as it is.
 + *
-+ * The file is read with one call. A read of zlib's own takes about nine (open, seek, reads of 8 kB, the read
-+ * that finds the end), each of which a wasm thread has to ask of the thread that keeps the files.
++ * A file of up to 256 kB is read with one call, a larger one in pieces of that size. A read of zlib's own
++ * takes about nine (open, seek, reads of 8 kB, the read that finds the end), each of which a wasm thread
++ * has to ask of the thread that keeps the files.
 + *
 + * @return the number of bytes in <out>, or -1 if the file cannot be read or is damaged
 + */
@@ -4201,10 +4232,10 @@ index 0000000000000000000000000000000000000000..3ef49a6385ccb341ec08e2b65aeae48b
 +}
 diff --git a/test/engine/System/FileSystem/TestArchiveReads.cpp b/test/engine/System/FileSystem/TestArchiveReads.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..5205fa5ddf02af4a245ef59f7981b9d82a3ce799
+index 0000000000000000000000000000000000000000..e3ff8d8787200a61796caa6c6ced05bc7520b205
 --- /dev/null
 +++ b/test/engine/System/FileSystem/TestArchiveReads.cpp
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,143 @@
 +/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
 +
 +#include <cstdint>
@@ -4306,6 +4337,18 @@ index 0000000000000000000000000000000000000000..5205fa5ddf02af4a245ef59f7981b9d8
 +	TempFile file;
 +	AddRaw(file.path, bytes);
 +	CHECK(ReadGzip(file.path, bytes.size()) == bytes);
++}
++
++TEST_CASE("A large file is read in pieces, packed or not")
++{
++	const Bytes bytes = MakeBytes(1'000'000);
++	TempFile packed;
++	AddGzipMember(packed.path, bytes);
++	CHECK(ReadGzip(packed.path, bytes.size()) == bytes);
++
++	TempFile raw;
++	AddRaw(raw.path, bytes);
++	CHECK(ReadGzip(raw.path, bytes.size()) == bytes);
 +}
 +
 +TEST_CASE("A missing or a cut gzip file is an error")
