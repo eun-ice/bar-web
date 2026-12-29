@@ -116,6 +116,10 @@ export function mountLoadScreen(
       waysOn.hidden = !(snap.error || snap.quiet);
       if (history) shown = appendLines(log.text, shown, history);
     },
+    // Hidden while the page shows something else as the load goes on (early/early-start.mjs).
+    hide(on) {
+      root.hidden = on;
+    },
     remove: () => root.remove(),
   };
 }

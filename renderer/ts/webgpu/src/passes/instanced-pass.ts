@@ -55,14 +55,13 @@ export class InstancedPass {
   private readonly pipeline: GPURenderPipeline;
   private readonly instances: SlotBuffer;
   private readonly spec: InstancedPassSpec;
-  private group: GPUBindGroup;
+  private group: GPUBindGroup | null = null; // made for the first draw, and as the buffer grows
 
   constructor(device: GPUDevice, pipeline: GPURenderPipeline, spec: InstancedPassSpec) {
     this.device = device;
     this.spec = spec;
     this.instances = new SlotBuffer(device, GPUBufferUsage.STORAGE, spec.floats * 4);
     this.pipeline = pipeline;
-    this.group = this.makeGroup();
   }
 
   get bytes(): number {
@@ -75,7 +74,7 @@ export class InstancedPass {
    */
   upload(data: Float32Array, count: number, first = 0): void {
     const { floats } = this.spec;
-    if (this.instances.reserve(slotsOf(data, floats))) this.group = this.makeGroup();
+    if (this.instances.reserve(slotsOf(data, floats))) this.group = null;
     this.count = count;
     this.instances.write(data, count * floats, first * floats);
   }
@@ -84,6 +83,7 @@ export class InstancedPass {
   draw(pass: GPURenderPassEncoder): void {
     if (this.count === 0) return;
     pass.setPipeline(this.pipeline);
+    this.group ??= this.makeGroup();
     pass.setBindGroup(0, this.group);
     pass.draw(this.spec.vertices, this.count * (this.spec.instancesPer ?? 1));
   }

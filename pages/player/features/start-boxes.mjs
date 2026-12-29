@@ -24,13 +24,20 @@ function create({ viewer, shapes, query, startOutlines = null, openingFrames = 0
   let seen = readStartAnswer(null);
   let stopped = false;
   const over = () => stopped || (viewer.playback.frame > openingFrames && !keep);
+  // The same answer stays the same object, for who draws it only when it changes.
+  function show(next) {
+    if (JSON.stringify(next) !== JSON.stringify(seen)) {
+      seen = next;
+      viewer.redraw(); // a paused picture shows it at once
+    }
+    shapes.set("start-boxes", startShapes(seenStarts(seen, viewer.sight.allyTeam)));
+  }
   const poll = async () => {
     if (over()) return end();
     if (viewer.playback.frame > 0) seen = { ...seen, placing: false };
     const answer = readStartAnswer(await query("startboxes").catch(() => null));
     if (over()) return end(); // the game started while the answer was on its way
-    seen = outlined(answer, startOutlines, viewer);
-    shapes.set("start-boxes", startShapes(seenStarts(seen, viewer.sight.allyTeam)));
+    show(outlined(answer, startOutlines, viewer));
     return true;
   };
   const stopPolling = pollEvery(POLL_MS, poll);

@@ -95,6 +95,7 @@ export function readStartAnswer(answer) {
     starts: list(answer?.starts),
     placing: answer?.placing === true,
     ready: answer?.ready === true,
+    loading: answer?.loading === true,
     team: answer?.team ?? null,
     allyTeam: answer?.allyTeam ?? null,
     draft: answer?.draft ?? null,

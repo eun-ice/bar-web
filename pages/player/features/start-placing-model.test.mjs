@@ -11,6 +11,7 @@ import {
   Phase,
   panelWords,
   phaseOf,
+  takesClicks,
   whereToPlace,
   withOutline,
 } from "./start-placing-model.mjs";
@@ -156,4 +157,13 @@ test("on a touch screen the panel says tap, elsewhere click", () => {
   assert.equal(panelWords(Phase.Choosing, false).help, PANEL[Phase.Choosing].help);
   assert.match(outsideHint(true), /Tap inside it/);
   assert.equal(outsideHint(false), OUTSIDE_HINT);
+});
+
+test("while the game loads, a player who is ready may still move the start", () => {
+  assert.equal(takesClicks(answer({ ready: true })), false);
+  assert.equal(takesClicks(answer({ ready: true, loading: true })), true);
+  assert.equal(takesClicks(answer({ placing: false })), false);
+  assert.match(panelWords(Phase.Ready, false, null, true).help, /once it has loaded/);
+  assert.equal(panelWords(Phase.Ready, false, null, true).button, null);
+  assert.equal(panelWords(Phase.Ready, false).button, "Ready");
 });

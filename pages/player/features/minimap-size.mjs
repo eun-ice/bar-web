@@ -11,13 +11,23 @@ import {
 const TOP_BAR = "gui_top_bar.lua";
 const CHECK_MS = 500;
 
-function create({ viewer, canvas, host, minimap = null, minimapSettings = defaultSettings() }) {
+// `topBarLeft`: where the top bar will begin, a fraction of the window's width, while it does not
+// show (early/early-start.mjs).
+function create({
+  viewer,
+  canvas,
+  host,
+  minimap = null,
+  minimapSettings = defaultSettings(),
+  topBarLeft = null,
+}) {
   if (!minimap) return {};
   const map = viewer.mapSize();
   let last = 0;
   const check = () => {
     const view = { width: canvas.clientWidth, height: canvas.clientHeight };
-    const topbarLeft = leftOfPanel(host.part("barui")?.pictures() ?? [], TOP_BAR);
+    const shown = leftOfPanel(host.part("barui")?.pictures() ?? [], TOP_BAR);
+    const topbarLeft = shown ?? (topBarLeft && topBarLeft * view.width);
     const { width, height } = barMinimapSize({
       view,
       map,
@@ -28,6 +38,7 @@ function create({ viewer, canvas, host, minimap = null, minimapSettings = defaul
     if (size === last || size <= 0) return;
     last = size;
     minimap.place({ size });
+    viewer.redraw();
   };
   check();
   const timer = setInterval(check, CHECK_MS);

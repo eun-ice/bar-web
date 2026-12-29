@@ -156,6 +156,17 @@ export class Viewer {
     this.fitMap();
   }
 
+  /** For a paused picture that changes with the camera alone, beside work that needs the processor:
+   * it is drawn when the camera moves and hardly else (draw-rest.ts). */
+  calm(): void {
+    this.rest.calm(performance.now());
+  }
+
+  /** Draws a paused picture again: a page showed something else in it (shapes, the minimap's place). */
+  redraw(): void {
+    this.rest.stir(performance.now());
+  }
+
   /** What the backend's device supports (BC textures, texture size, timestamps, samples). */
   get caps() {
     return this.backend.caps;
@@ -1047,7 +1058,7 @@ export class Viewer {
     const published = publishCount !== this.publishSeen;
     this.publishSeen = publishCount;
     const moved = this.cameraWatch.moved(this.camera);
-    const { unfinished } = this.backend;
+    const unfinished = this.rest.dueForLeftOut(this.backend.unfinished);
     return moved || published || unfinished || this.capture !== null || this.loading.busy;
   }
 

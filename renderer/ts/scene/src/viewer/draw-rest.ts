@@ -4,6 +4,17 @@
 import type { OrbitCamera } from "../camera/orbit-camera.ts";
 
 export const AWAKE_MS = 500; // a fog blend or a hover's follow-up is over by then
+
+// Between two frames of a calm picture: at first, while a part of the map may be missing, and then.
+export const CALM_FIRST_MS = 500;
+export const CALM_MS = 10_000;
+const CALM_FIRST_FOR_MS = 3000;
+// A calm picture whose frames take longer than this takes the processor from the work beside it
+// (drawn in software). It then rests the longer the slower they are: as long as a frame of this
+// time took, four times as long after one of a second, but no longer than LONGEST_REST_MS.
+export const SLOW_MS = 50;
+const EQUAL_REST_MS = 250;
+const LONGEST_REST_MS = 4000;
 export const REST_MS = 100; // between two frames at rest
 
 // What the player does may change the picture (selection, hover, settings, the camera).
@@ -12,10 +23,29 @@ const STIRRING = ["pointerdown", "pointermove", "pointerup", "wheel", "keydown",
 export class DrawRest {
   private stirredAt = Number.NEGATIVE_INFINITY;
   private drawnAt = Number.NEGATIVE_INFINITY;
+  private calmFrom: number | null = null;
+  private askedAt = Number.NEGATIVE_INFINITY;
+  private frameMs = 0; // the longest time between two askings since the last frame: what it took
+  private leftOut = false; // by the last frame
+
+  /** From `now` on the picture is one that changes with the camera alone, beside work that needs the
+   * processor: input does not stir it, nor does what is left out, only that it is there at last. */
+  calm(now: number): void {
+    this.calmFrom = now;
+  }
+
+  /** Whether the next frame is due at once for what the last one left out. */
+  dueForLeftOut(leftOut: boolean): boolean {
+    const complete = this.leftOut && !leftOut;
+    this.leftOut = leftOut;
+    return this.calmFrom === null ? leftOut : complete;
+  }
 
   /** Stirs on every input on `target`, also what a page feature keeps from the others. */
   listen(target: EventTarget, signal: AbortSignal): void {
-    const stir = () => this.stir(performance.now());
+    const stir = () => {
+      if (this.calmFrom === null) this.stir(performance.now());
+    };
     for (const type of STIRRING)
       target.addEventListener(type, stir, { capture: true, passive: true, signal });
   }
@@ -27,10 +57,26 @@ export class DrawRest {
 
   /** Whether a frame is due at `now`; it is then taken as drawn. */
   due(now: number, paused: boolean): boolean {
-    const awake = !paused || now - this.stirredAt < AWAKE_MS;
-    if (!awake && now - this.drawnAt < REST_MS) return false;
+    const unseen = this.stirredAt > this.drawnAt; // by a frame, as one that rested has yet to show it
+    const awake = !paused || unseen || now - this.stirredAt < AWAKE_MS;
+    if (this.calmFrom !== null && this.recovers(now)) return false;
+    if (!awake && now - this.drawnAt < this.restMs(now)) return false;
     this.drawnAt = now;
+    this.frameMs = 0;
     return true;
+  }
+
+  private recovers(now: number): boolean {
+    this.frameMs = Math.max(this.frameMs, now - Math.max(this.askedAt, this.drawnAt));
+    this.askedAt = now;
+    if (this.frameMs <= SLOW_MS) return false;
+    const rest = Math.min(this.frameMs ** 2 / EQUAL_REST_MS, LONGEST_REST_MS);
+    return now - this.drawnAt < this.frameMs + rest;
+  }
+
+  private restMs(now: number): number {
+    if (this.calmFrom === null) return REST_MS;
+    return this.leftOut && now - this.calmFrom < CALM_FIRST_FOR_MS ? CALM_FIRST_MS : CALM_MS;
   }
 }
 

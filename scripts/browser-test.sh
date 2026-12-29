@@ -14,6 +14,9 @@
 #        scripts/browser-test.sh --make-snapshots [--quality N] SITE ENGINE-PACKAGE [SETUP...]
 #                                             make the snapshots skirmishes start from, into
 #                                             SITE/content/snapshots (tests/browser/src/make-snapshots.ts)
+#        scripts/browser-test.sh --make-early-maps [options] SITE [MAP...]
+#                                             make the maps a skirmish shows while it loads, into
+#                                             SITE/content/early-maps (tests/browser/src/make-early-maps.ts)
 #
 # BAR_WEB_HOST_CDP   host Chrome's DevTools address, required for host runs: http://<host IP>:9222
 #                    (an IP: Chrome rejects a Host header that is a name); --cdp <url> overrides it
@@ -101,6 +104,10 @@ main() {
     shift
     ensure_headless_chromium
     exec node "$HELPER/src/make-snapshots.ts" "$@"
+  elif [[ ${1:-} == --make-early-maps ]]; then
+    shift
+    ensure_headless_chromium
+    exec node "$HELPER/src/make-early-maps.ts" "$@"
   elif [[ ${1:-} == --phone ]]; then
     shift
     [[ " $* " == *" --host "* ]] || ensure_headless_chromium

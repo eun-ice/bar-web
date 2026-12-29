@@ -7,6 +7,7 @@
 //   memory=1        count allocations and sample memory once a second (memory/memory-watch.mjs)
 //   uipanels=A,B    admit only these panels by file name, `none` for the bridge alone
 //   background=M    background model fetch order: needed (default) or plan
+//   early=0         the loading screen until the engine has loaded, no map before it (early/)
 //   workers=N       the engine's threads
 //   snapshots=0     load the game even where there is a snapshot of it (snapshot/); 1: wait for it,
 //                   in any browser (snapshot/tried-browsers.mjs)
@@ -52,6 +53,7 @@ export function skirmishOptions(params, storage) {
     workers: workersFromParams(params, storage),
     background: params.get("background") ?? undefined,
     snapshots: wantsSnapshots(params),
+    early: params.get("early") !== "0",
     rendererChoice,
     renderer: rendererSetting(rendererChoice),
     speed: wholeOr(params, "speed", 0),

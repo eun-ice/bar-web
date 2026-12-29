@@ -7,7 +7,7 @@ const BOX = { allyTeam: 0, xmin: 0, zmin: 0, xmax: 10, zmax: 10, color: [1, 0, 0
 
 test("an answer that comes after the game started does not bring the boxes back", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
-  const viewer = { playback: { frame: 0 }, sight: { allyTeam: -1 } };
+  const viewer = { playback: { frame: 0 }, sight: { allyTeam: -1 }, redraw() {} };
   const answers = [];
   const shown = new Map();
   const part = startBoxes.create({
@@ -30,7 +30,7 @@ test("an answer that comes after the game started does not bring the boxes back"
 
 test("once the game has started no one is placing a start", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
-  const viewer = { playback: { frame: 0 }, sight: { allyTeam: -1 } };
+  const viewer = { playback: { frame: 0 }, sight: { allyTeam: -1 }, redraw() {} };
   const part = startBoxes.create({
     viewer,
     shapes: { set: () => {}, clear: () => {} },
@@ -46,7 +46,7 @@ test("once the game has started no one is placing a start", async (t) => {
 
 test("a replay shows the boxes over its first frames", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
-  const viewer = { playback: { frame: 1 }, sight: { allyTeam: -1 } };
+  const viewer = { playback: { frame: 1 }, sight: { allyTeam: -1 }, redraw() {} };
   const shown = new Map();
   const part = startBoxes.create({
     viewer,
@@ -59,5 +59,28 @@ test("a replay shows the boxes over its first frames", async (t) => {
   viewer.playback.frame = 301;
   t.mock.timers.tick(250);
   assert.equal(shown.size, 0);
+  part.stop();
+});
+
+test("a paused picture is drawn again when a start is placed, and not for the same answer", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const answer = { boxes: [BOX], placing: true, starts: [] };
+  let drawn = 0;
+  const part = startBoxes.create({
+    viewer: { playback: { frame: 0 }, sight: { allyTeam: -1 }, redraw: () => drawn++ },
+    shapes: { set: () => {}, clear: () => {} },
+    query: async () => ({ ...answer }),
+  });
+  const next = async () => {
+    t.mock.timers.tick(250);
+    await settled();
+    return drawn;
+  };
+  await settled();
+  const [first, report] = [drawn, part.report()];
+  assert.equal(await next(), first);
+  assert.equal(part.report(), report); // the very object
+  answer.starts = [{ team: 0, allyTeam: 0, x: 5, z: 5, color: [1, 0, 0] }];
+  assert.equal(await next(), first + 1);
   part.stop();
 });

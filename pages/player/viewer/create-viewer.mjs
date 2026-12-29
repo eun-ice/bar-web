@@ -37,6 +37,7 @@ async function startWebGl2(canvas) {
 // WebGPU when it gives an adapter, else WebGL2; renderer-start.ts). Throws with the reason in
 // words (error.choice.message) when neither can start. options.started: startRendering's promise
 // when the page asked for the device early. A lost device goes to options.onLost.
+// options.usage: false for a viewer whose speeds are not the page's (early/early-start.mjs).
 export async function createViewer(canvas, reader, options = {}) {
   const start = await (options.started ?? startRenderer(options.renderer ?? null));
   const { choice } = start;
@@ -46,7 +47,7 @@ export async function createViewer(canvas, reader, options = {}) {
       ? await webGl2Viewer(canvas, reader, start, options)
       : webGpuViewer(canvas, reader, start.gpu, await drawingParts(start, options));
   created.viewer.onLost = (lost) => options.onLost?.(lost);
-  usageHandle()?.attachViewer(created.viewer, { choice }); // its render scale, speeds, lost device
+  if (options.usage !== false) usageHandle()?.attachViewer(created.viewer, { choice }); // its render scale, speeds, lost device
   created.viewer.start();
   return { ...created, choice, gpuFailure: start.gpuFailure };
 }

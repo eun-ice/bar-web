@@ -121,8 +121,26 @@ export function whereToPlace(box, touch) {
 
 const waitingHelp = (turn) => `Your team places in turns. ${turn} places before you.`;
 
-export function panelWords(phase, touch, turn = null) {
-  const words = PANEL[phase];
+// While the game still loads behind the map (early/early-start.mjs).
+const LOADING = {
+  [Phase.Placed]: {
+    help: "Click to move your commander. Press Ready and the game starts once it has loaded.",
+  },
+  [Phase.Ready]: {
+    title: "Starts once loaded",
+    button: null,
+    help: "The game starts by itself once it has loaded. You can still move your commander.",
+  },
+};
+
+// Whether a click on the map places the start.
+export const takesClicks = (answer) => {
+  const phase = phaseOf(answer);
+  return phase !== null && (phase !== Phase.Ready || answer.loading === true);
+};
+
+export function panelWords(phase, touch, turn = null, loading = false) {
+  const words = { ...PANEL[phase], ...(loading ? LOADING[phase] : {}) };
   const help = phase === Phase.Waiting && turn ? waitingHelp(turn) : words.help;
   return { ...words, title: forTouch(words.title, touch), help: forTouch(help, touch) };
 }

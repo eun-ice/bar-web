@@ -10,6 +10,8 @@ import {
   loadedFields,
   progressFields,
   startFields,
+  trackEarlyMap,
+  trackHandedOver,
   trackKind,
 } from "./usage-events.mjs";
 
@@ -139,4 +141,16 @@ test("a load fetched ahead tells how much of its megabytes came before the start
 test("a load without its parts or bytes still has its time", () => {
   assert.deepEqual(loadedFields(21000, {}), { ms: 21000 });
   assert.ok(checkedEvent("skirmish_loaded", { ms: 21000 }));
+});
+
+test("the early map and its hand-over are told with their times", () => {
+  const events = [];
+  listenTo((name, fields) => events.push(checkedEvent(name, fields)));
+  trackEarlyMap(1234.4);
+  trackHandedOver({ placed: true, ready: false, taken: true }, 15000.6);
+  listenTo(null);
+  assert.deepEqual(events, [
+    { name: "skirmish_early_map", ms: 1234 },
+    { name: "skirmish_handed_over", ms: 15001, placed: true, ready: false, taken: true },
+  ]);
 });

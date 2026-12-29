@@ -92,6 +92,13 @@ export function trackLoaded(ms, spans = {}, bytes = undefined, snapshot = undefi
   track("skirmish_loaded", loadedFields(ms, spans, bytes, snapshot));
 }
 
+// The map shown before the engine has loaded (early/early-run.mjs), and its giving way to the game.
+export const trackEarlyMap = (now = performance.now()) =>
+  track("skirmish_early_map", { ms: Math.round(now) });
+
+export const trackHandedOver = (choice, now = performance.now()) =>
+  track("skirmish_handed_over", { ms: Math.round(now), ...choice });
+
 export function trackEnd(result, frame) {
   track("skirmish_end", endFields(result, frame));
 }

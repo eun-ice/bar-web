@@ -156,3 +156,14 @@ test("the copy keeps the terrain log: a reader of it copies the logged crater", 
   assert.equal(copy.readTerrain(terrain), true);
   assert.deepEqual([...terrain.heights], [0, 4, 0, 0, 24, 0]);
 });
+
+test("a block of a game not started is copied when asked for, without a frame", () => {
+  const block = new Uint8Array(readFileSync(FIXTURE));
+  new Uint32Array(block.buffer)[Header.publishCount / 4] = 0;
+  assert.equal(compactBlockCopy(block.buffer, 0), null);
+  const bytes = compactBlockCopy(block.buffer, 0, { beforeStart: true });
+  assert.ok(bytes);
+  const copy = readerOf(bytes);
+  assert.equal(copy.publishCount, 0);
+  assert.deepEqual([...copy.heights()], [...readerOf(block).heights()]);
+});

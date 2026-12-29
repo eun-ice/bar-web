@@ -144,6 +144,9 @@ canvas {
 .start-panel p:has(~ .start-hint:not(:empty)) {
   display: none;
 }
+.start-panel .button[hidden] {
+  display: none;
+}
 .start-panel .button:disabled {
   opacity: 0.5;
   cursor: default;
