@@ -137,12 +137,12 @@ A download that breaks off goes on with an HTTP `Range` request, which counts th
 
 ## Snapshots of a loaded game
 
-A skirmish of the default setup, started from the setup card, goes on from a snapshot of the engine as it is once it has loaded that game, where the data host has one ([engine-port.md](engine-port.md), "Starting from a snapshot"). `content/snapshots/<engine package>/index.json` lists them by a key: a hash of everything baked into the engine's memory (the engine package and width, its arguments and settings, the start script with the game version, map, sides and AIs, but not the player's own name or side, and the format). A page looks for its own key and takes no other, so a snapshot that does not fit is never used, and a site without one loads as before.
+A skirmish of the default setup, started from the setup card, goes on from a snapshot of the engine as it is once it has loaded that game, where the data host has one ([engine-port.md](engine-port.md), "Starting from a snapshot"). `content/snapshots/<engine package>/index.json` lists them by a key: a hash of everything baked into the engine's memory (the engine package and width, its arguments and settings, the start script with the game version, map, sides and AIs, but not the player's own name or side, and the format). A game with Legion has snapshots of its own, as a game option adds that side, and only a player who chose Legion downloads one. A page looks for its own key and takes no other, so a snapshot that does not fit is never used, and a site without one loads as before.
 
 **When to make them.** After a change of the light engine's package, of `PINNED_GAME`, or of what the page hands the engine for the default setup (start script, settings, arguments), before the site with the change is deployed:
 
 ```sh
-scripts/make-snapshots.sh ENGINE-PACKAGE WORK   # both widths, about 6 minutes, into WORK/site/content/snapshots
+scripts/make-snapshots.sh ENGINE-PACKAGE WORK   # both widths, without and with Legion, about 12 minutes, into WORK/site/content/snapshots
 ```
 
 An image names the hash of its contents, which the page works out while they come (`running-hash.mjs`). One that arrived damaged, or is of another format, is not used, and the game loads as before. Each snapshot is tried in a second page before the tool ends. `scripts/browser-test.sh --compare-starts ADDRESS` compares the pictures of a skirmish from a snapshot with loaded ones, at the start and after 10 s of play, also as a phone or with settings of the player's own. The player has a name of their own in it (`--name`). The hosting's `ops snapshots` uploads the folder and `ops undo-snapshots` takes the indexes out. A new game version on the data host needs none: only the pinned version, which the default setup names, has a snapshot.

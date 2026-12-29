@@ -1,1 +1,1 @@
-["wasm=64", "wasm=32"]
+["wasm=64", "wasm=32", "wasm=64&faction=legion", "wasm=32&faction=legion"]
