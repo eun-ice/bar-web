@@ -15,10 +15,15 @@ import {
   groundBytes,
   type TextureData,
   type TileArray,
-  textureSize,
   tileShape,
 } from "../../../scene/dist/index.js";
-import { uploadTexture } from "../backend/textures.ts";
+import {
+  levelWrites,
+  textureUpload,
+  type Upload,
+  writeAtOnce,
+  writeInParts,
+} from "../backend/textures.ts";
 
 export class GroundGpu {
   readonly uniforms: GPUBuffer;
@@ -28,6 +33,7 @@ export class GroundGpu {
   specularView!: GPUTextureView;
   private readonly device: GPUDevice;
   private readonly block = new GroundBlock();
+  private readonly prepared = new WeakMap<GroundTextures, Upload[]>(); // for set to take
   private on = true;
   bytes = 0;
 
@@ -45,18 +51,21 @@ export class GroundGpu {
     return this.views;
   }
 
+  /** Brings the textures over ahead of their set, without a long stop. */
+  async prepare(ground: GroundTextures): Promise<void> {
+    const uploads = groundUploads(this.device, ground);
+    for (const upload of uploads) await writeInParts(this.device, upload);
+    this.prepared.set(ground, uploads);
+  }
+
   // The old textures go only once the new ones are made: a texture that fails
   // to upload leaves the ground as it was, not bound to destroyed textures.
   set(ground: GroundTextures | null): void {
     const old = this.textures;
-    const d = this.device;
-    const tiles = ground?.tiles ? tileTexture(d, ground.tiles) : placeholder(d, 1);
-    const distribution = ground?.distribution
-      ? uploadTexture(d, ground.distribution)
-      : placeholder(d);
-    const normals = ground?.splatNormals ? arrayTexture(d, ground.splatNormals) : placeholder(d, 4);
-    const blend = ground?.blendNormals ? uploadTexture(d, ground.blendNormals) : placeholder(d);
-    const specular = ground?.specular ? uploadTexture(d, ground.specular) : placeholder(d);
+    const uploads = (ground && this.prepared.get(ground)) ?? groundUploads(this.device, ground);
+    const [tiles, distribution, normals, blend, specular] = uploads.map(
+      writeAtOnce,
+    ) as FiveTextures;
     this.textures = [tiles, distribution, normals, blend, specular];
     for (const t of old) t.destroy();
     this.specularView = specular.createView();
@@ -83,62 +92,72 @@ export class GroundGpu {
   }
 }
 
-function tileTexture(device: GPUDevice, tiles: TileArray): GPUTexture {
-  const layers = tiles.pagesX * tiles.pagesZ;
+type FiveTextures = [GPUTexture, GPUTexture, GPUTexture, GPUTexture, GPUTexture];
+
+// Tiles, distribution, splat normals, blend normals and specular.
+function groundUploads(device: GPUDevice, ground: GroundTextures | null): Upload[] {
+  const one = (texture: TextureData | null | undefined) =>
+    texture ? textureUpload(device, texture) : placeholder(device);
+  const normals = ground?.splatNormals;
+  return [
+    ground?.tiles ? tileUpload(device, ground.tiles) : placeholder(device),
+    one(ground?.distribution),
+    normals ? normalsUpload(device, normals) : placeholder(device, 4),
+    one(ground?.blendNormals),
+    one(ground?.specular),
+  ];
+}
+
+function normalsUpload(device: GPUDevice, [first, ...others]: TextureData[]): Upload {
+  if (!first?.levels[0]) throw new Error("an array texture without layers");
+  return textureUpload(device, first, ...others);
+}
+
+function tileUpload(device: GPUDevice, tiles: TileArray): Upload {
   const { format, size } = tileShape(tiles);
-  const block = blockOf(format);
   const texture = device.createTexture({
-    size: [size, size, layers],
+    size: [size, size, tiles.pagesX * tiles.pagesZ],
     format,
     mipLevelCount: tiles.levels.length,
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
   });
-  tiles.levels.forEach((data, mip) => {
-    const texels = Math.max(1, size >> mip);
-    const [w, h] = copyExtent(format, { width: texels, height: texels });
-    const layout = { bytesPerRow: (w / block.width) * block.bytes, rowsPerImage: h / block.height };
-    device.queue.writeTexture({ texture, mipLevel: mip }, data, layout, [w, h, layers]);
-  });
-  return texture;
+  return { texture, writes: tileWrites(device.queue, texture, tiles) };
 }
 
-// Textures of one size and format as the layers of one array texture.
-function arrayTexture(device: GPUDevice, layers: TextureData[]): GPUTexture {
-  const [first] = layers;
-  if (!first?.levels[0]) throw new Error("an array texture without layers");
-  const texture = device.createTexture({
-    size: [...textureSize(first), layers.length],
-    format: first.format,
-    mipLevelCount: first.levels.length,
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-  });
-  layers.forEach((layer, z) => {
-    layer.levels.forEach((level, mip) => {
-      const layout = { bytesPerRow: level.bytesPerRow, rowsPerImage: level.rowsPerImage };
-      const [w, h] = copyExtent(layer.format, level);
-      device.queue.writeTexture({ texture, mipLevel: mip, origin: [0, 0, z] }, level.data, layout, [
-        w,
-        h,
-        1,
-      ]);
-    });
-  });
-  return texture;
+// A level's pages follow each other in its bytes.
+function* tileWrites(queue: GPUQueue, texture: GPUTexture, tiles: TileArray): Generator<number> {
+  const { format, size } = tileShape(tiles);
+  const block = blockOf(format);
+  for (const [mipLevel, data] of tiles.levels.entries()) {
+    const texels = Math.max(1, size >> mipLevel);
+    const extent = copyExtent(format, { width: texels, height: texels });
+    const bytesPerRow = (extent[0] / block.width) * block.bytes;
+    const rowsPerImage = extent[1] / block.height;
+    const pageBytes = bytesPerRow * rowsPerImage;
+    for (let page = 0; page < tiles.pagesX * tiles.pagesZ; page++) {
+      const level = {
+        data: data.subarray(page * pageBytes, (page + 1) * pageBytes),
+        bytesPerRow,
+        rowsPerImage,
+      };
+      yield* levelWrites(queue, { texture, mipLevel }, page, level, extent);
+    }
+  }
 }
 
 // A white 1x1 texture with `layers` layers.
-function placeholder(device: GPUDevice, layers = 0): GPUTexture {
+function placeholder(device: GPUDevice, layers = 1): Upload {
   const texture = device.createTexture({
-    size: [1, 1, Math.max(1, layers)],
+    size: [1, 1, layers],
     format: "rgba8unorm",
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
   });
-  for (let z = 0; z < Math.max(1, layers); z++)
+  for (let z = 0; z < layers; z++)
     device.queue.writeTexture(
       { texture, origin: [0, 0, z] },
       Uint8Array.of(255, 255, 255, 255),
       {},
       [1, 1, 1],
     );
-  return texture;
+  return { texture, writes: [] };
 }

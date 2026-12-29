@@ -199,6 +199,7 @@ export async function loadGround(viewer, smf, read, options) {
     flipBlendNormals: isDds(record.blendNormalsTex),
     flipSpecular: isDds(record.specularTex),
   };
+  await viewer.prepareGround(ground);
   viewer.setGround(ground);
   return {
     used,

@@ -80,6 +80,8 @@ export interface Backend {
 
   /** The map's colour stretched over the terrain. */
   setMapTexture(texture: TextureData): void;
+  /** Brings the ground's textures over ahead of setGround, without a long stop. Absent: setGround does. */
+  prepareGround?(ground: GroundTextures): Promise<void>;
   /** The ground's textures beyond the minimap (null: the minimap alone). */
   setGround(ground: GroundTextures | null): void;
   /** One icon's pixels (CELL × CELL RGBA8) into its cell of the atlas. */

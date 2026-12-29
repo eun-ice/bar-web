@@ -87,7 +87,11 @@ function groundWithSpecular(path) {
     specularTex: path,
   };
   const asked = [];
-  const viewer = { groundRecord: () => record, setGround: (ground) => (viewer.ground = ground) };
+  const viewer = {
+    groundRecord: () => record,
+    prepareGround: async (ground) => (viewer.prepared = ground),
+    setGround: (ground) => (viewer.ground = ground),
+  };
   const read = async (requested) => {
     asked.push(requested);
     return dxt5(8);
@@ -103,6 +107,13 @@ test("the specular texture is read and used where it is on", async () => {
   await load(ground, { specular: true });
   assert.deepEqual(ground.asked, ["maps/x_specular.dds"]);
   assert.equal(ground.viewer.ground.specular.levels[0].width, 8);
+});
+
+test("the ground is brought to the GPU before it is set", async () => {
+  const ground = groundWithSpecular("maps/x_specular.dds");
+  await load(ground, { specular: true });
+  assert.ok(ground.viewer.prepared);
+  assert.equal(ground.viewer.prepared, ground.viewer.ground);
 });
 
 test("nothing is requested for the specular texture where it is off", async () => {

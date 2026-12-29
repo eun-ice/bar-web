@@ -515,6 +515,11 @@ export class Viewer {
     return this.backend.caps.bc;
   }
 
+  /** Brings the ground's textures to the GPU ahead of setGround, without a long stop. */
+  async prepareGround(ground: GroundTextures): Promise<void> {
+    await this.backend.prepareGround?.(ground);
+  }
+
   // The ground's textures beyond the minimap (null: the minimap alone).
   setGround(ground: GroundTextures | null): void {
     this.backend.setGround(ground);

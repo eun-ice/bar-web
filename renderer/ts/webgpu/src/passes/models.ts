@@ -20,7 +20,7 @@ import {
   textureBytes,
 } from "../../../scene/dist/index.js";
 import { gpuBuffer } from "../backend/buffers.ts";
-import { linearSampler, uploadInParts, uploadTexture } from "../backend/textures.ts";
+import { linearSampler, textureUpload, uploadTexture, writeInParts } from "../backend/textures.ts";
 import { MODEL_SHADER } from "../shaders/wgsl.ts";
 import { type MaterialKey, materialsNaming } from "./material-keys.ts";
 import type { PipelineSpec } from "./pipeline.ts";
@@ -237,7 +237,10 @@ export class UnitModels implements LevelSink {
   // A large texture comes over several frames; setTexture then takes it.
   async prepareTexture(texture: TextureData): Promise<void> {
     if (textureBytes(texture) < LARGE_TEXTURE) return;
-    this.prepared.set(texture, await uploadInParts(this.device, texture));
+    this.prepared.set(
+      texture,
+      await writeInParts(this.device, textureUpload(this.device, texture)),
+    );
   }
 
   // A texture set takes the place of the stand-in, or of the one set before (the file after its

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { TextureData } from "../../../scene/dist/index.js";
-import { PART_BYTES, uploadInParts } from "./textures.ts";
+import { PART_BYTES, textureUpload, writeInParts } from "./textures.ts";
 
 Object.assign(globalThis, { GPUTextureUsage: { TEXTURE_BINDING: 4, COPY_DST: 2 } });
 
@@ -13,21 +13,27 @@ function textureOf(parts: number): TextureData {
   return { format: "bc7-rgba-unorm", levels: [level] };
 }
 
-// What was done in order: each write's first row and height in texels, or a wait for the GPU.
-async function uploaded(parts: number): Promise<string[]> {
+// What was done in order: each write's layer, first row and height in texels, or a wait for the GPU.
+async function uploaded(...layers: [TextureData, ...TextureData[]]): Promise<string[]> {
   const done: string[] = [];
   const writeTexture = (to: { origin: number[] }, _data: object, _layout: object, size: number[]) =>
-    done.push(`${to.origin[1]}+${size[1]}`);
-  const queue = { writeTexture, onSubmittedWorkDone: async () => void done.push("done") };
+    done.push(`${to.origin[2]}: ${to.origin[1]}+${size[1]}`);
+  const queue = { writeTexture, onSubmittedWorkDone: async () => void done.push("wait") };
   const device = { createTexture: () => ({}), queue } as unknown as GPUDevice;
-  await uploadInParts(device, textureOf(parts));
+  await writeInParts(device, textureUpload(device, ...layers));
   return done;
 }
 
 test("a texture is written in whole rows, one part below the other, each once the last is done", async () => {
-  assert.deepEqual(await uploaded(2), ["0+512", "done", "512+512", "done"]);
+  assert.deepEqual(await uploaded(textureOf(2)), ["0: 0+512", "wait", "0: 512+512", "wait"]);
 });
 
-test("one that is a single part is written at once", async () => {
-  assert.deepEqual(await uploaded(1), ["0+1024", "done"]);
+test("small ones follow each other without a wait until they are a part together", async () => {
+  const half = textureOf(0.5);
+  assert.deepEqual(await uploaded(half, half, half), [
+    "0: 0+1024",
+    "1: 0+1024",
+    "wait",
+    "2: 0+1024",
+  ]);
 });

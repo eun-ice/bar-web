@@ -131,6 +131,10 @@ export class WebGpuBackend implements Backend {
     this.passes.setMapTexture(texture);
   }
 
+  prepareGround(ground: GroundTextures): Promise<void> {
+    return this.passes.ground.prepare(ground);
+  }
+
   setGround(ground: GroundTextures | null): void {
     this.passes.setGround(ground);
   }
