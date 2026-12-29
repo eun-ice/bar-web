@@ -4,7 +4,7 @@
 // once, a tab killed mid-download). The unit tests of pages/player/replay cover the
 // logic with a fake OPFS; this checks the pieces that only a browser has.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -12,10 +12,10 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Page } from "playwright-core";
 import { launchHeadless, type Session } from "../src/browser.ts";
-import { locksFree } from "./helpers.ts";
+import { locksFree, moduleSource } from "./helpers.ts";
 
-const PAGES_DIR = new URL("../../../pages/", import.meta.url);
-const MODULE_DIRS = ["/player/replay/", "/player/data/", "/shared/"]; // the store's modules and what they import
+// The store's modules and what they import.
+const MODULE_DIRS = ["/player/replay/", "/player/data/", "/shared/", "/renderer/"];
 const NAMES = ["a", "b", "c", "d"];
 const WORKER = `
 import { openCache, syncFiles } from "/player/replay/opfs-cache.mjs";
@@ -31,9 +31,10 @@ onmessage = async ({ data: { names, limits } }) => {
   }
 };`;
 const PAGE = `<!doctype html><script type="module">
-window.run = (names, limits) => new Promise((resolve) => {
+window.run = (names, limits) => new Promise((resolve, reject) => {
   const worker = new Worker("/worker.mjs", { type: "module" });
   worker.onmessage = ({ data }) => { resolve(data); worker.terminate(); };
+  worker.onerror = () => reject(new Error("the worker did not start"));
   worker.postMessage({ names, limits });
 });
 window.ready = true;
@@ -56,10 +57,8 @@ before(async () => {
     if (url === "/") return void res.writeHead(200, { "content-type": "text/html" }).end(PAGE);
     if (url === "/worker.mjs")
       return void res.writeHead(200, { "content-type": "text/javascript" }).end(WORKER);
-    if (MODULE_DIRS.some((dir) => url.startsWith(dir))) {
-      const body = readFileSync(new URL(url.slice(1), PAGES_DIR));
-      return void res.writeHead(200, { "content-type": "text/javascript" }).end(body);
-    }
+    if (MODULE_DIRS.some((dir) => url.startsWith(dir)))
+      return void res.writeHead(200, { "content-type": "text/javascript" }).end(moduleSource(url));
     hits[url] = (hits[url] ?? 0) + 1;
     if (silent.has(url)) return; // accepted, never answered
     if (gone.has(url)) return void setTimeout(() => res.writeHead(404).end(), GONE_AFTER_MS);

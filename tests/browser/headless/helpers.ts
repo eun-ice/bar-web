@@ -8,6 +8,16 @@ import { launchHeadless } from "../src/browser.ts";
 
 const ORIGIN = "http://localhost"; // a secure context, which WebGPU needs; about:blank is not
 
+const REPO_DIR = new URL("../../../", import.meta.url);
+const PAGES_DIR = new URL("pages/", REPO_DIR);
+
+// A module of the pages by its address on a test's server, which has the folders of pages/ at its
+// root and the renderer's, which the pages import from, beside them.
+export function moduleSource(url: string): string {
+  const dir = url.startsWith("/renderer/") ? REPO_DIR : PAGES_DIR;
+  return readFileSync(new URL(url.slice(1), dir), "utf8");
+}
+
 function pageFile(name: string): string {
   return readFileSync(new URL(`./pages/${name}.html`, import.meta.url), "utf8");
 }

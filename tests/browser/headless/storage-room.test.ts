@@ -3,7 +3,7 @@
 // store the browser emptied leaves nothing that breaks the next start. The rules' unit tests are
 // in pages/shared/content-store/content-items.test.mjs and pages/player/replay/storage-room.test.mjs.
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -11,9 +11,8 @@ import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import type { CDPSession, Page } from "playwright-core";
 import { launchHeadless, type Session } from "../src/browser.ts";
-import { locksFree } from "./helpers.ts";
+import { locksFree, moduleSource } from "./helpers.ts";
 
-const PAGES_DIR = new URL("../../../pages/", import.meta.url);
 const MB = 1e6;
 // Each worker is a context of the store, as a game's is: what it asked for stays in use until
 // the worker ends. `keep` leaves it running.
@@ -46,9 +45,10 @@ onmessage = async ({ data }) => {
   }
 };`;
 const PAGE = `<!doctype html><script type="module">
-window.run = (message, keep) => new Promise((resolve) => {
+window.run = (message, keep) => new Promise((resolve, reject) => {
   const worker = new Worker("/worker.mjs", { type: "module" });
   worker.onmessage = ({ data }) => { resolve(data); if (!keep) worker.terminate(); };
+  worker.onerror = () => reject(new Error("the worker did not start"));
   worker.postMessage(message);
 });
 window.ready = true;
@@ -80,10 +80,7 @@ function content(url: string): Buffer {
   return Buffer.alloc(Number(/(\d+)mb/.exec(url)?.[1] ?? 0) * MB || 1000, "x");
 }
 
-function moduleSource(url: string): string {
-  if (url === "/worker.mjs") return WORKER;
-  return readFileSync(new URL(url.slice(1), PAGES_DIR), "utf8");
-}
+const scriptAt = (url: string) => (url === "/worker.mjs" ? WORKER : moduleSource(url));
 
 before(async () => {
   server = createServer((req, res) => {
@@ -91,7 +88,7 @@ before(async () => {
     if (url === "/") return void res.writeHead(200, { "content-type": "text/html" }).end(PAGE);
     if (url === "/favicon.ico") return void res.writeHead(404).end();
     if (!url.startsWith("/content/"))
-      return void res.writeHead(200, { "content-type": "text/javascript" }).end(moduleSource(url));
+      return void res.writeHead(200, { "content-type": "text/javascript" }).end(scriptAt(url));
     const bytes = content(url);
     res.setHeader("content-length", bytes.length);
     if (req.method === "GET") hits++;
