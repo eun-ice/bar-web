@@ -41,7 +41,7 @@ test("a snapshot laid out anew gives back the same memory and head", async () =>
   const memory = new Uint8Array(40 * PAGE_BYTES);
   records(memory.subarray(8 * PAGE_BYTES, 16 * PAGE_BYTES));
   memory[33 * PAGE_BYTES] = 1;
-  const plain = new Blob(imageParts(copyMemory(memory), { threads: 3 }));
+  const plain = new Blob(await imageParts(copyMemory(memory), { threads: 3 }));
   const { image, head } = await smallImage(plain.stream());
   let restored = new Uint8Array(0);
   const read = await readImage(new Blob([image]).stream(), () => {

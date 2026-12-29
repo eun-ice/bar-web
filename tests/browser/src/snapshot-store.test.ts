@@ -12,7 +12,7 @@ test("an image is compressed into the folder and listed", async () => {
   try {
     const head = { description: { format: 1 }, threads: 3 };
     const image = await new Blob(
-      imageParts(copyMemory(new Uint8Array(PAGE_BYTES).fill(1)), head),
+      await imageParts(copyMemory(new Uint8Array(PAGE_BYTES).fill(1)), head),
     ).bytes();
     writeFileSync(join(dir, "engine.snap"), image);
     const added = await addSnapshot(join(dir, "out"), join(dir, "engine.snap"), 1);

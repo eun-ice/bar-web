@@ -62,6 +62,6 @@ export async function smallImage(stream: ReadableStream<Uint8Array>) {
     return memory;
   });
   const runs = groups.flatMap((group: Group) => group.runs);
-  const parts = imageParts(copyMemory(memory, groupsOf(memory, runs)), head);
+  const parts = await imageParts(copyMemory(memory, groupsOf(memory, runs)), head);
   return { image: await new Blob(parts).bytes(), head };
 }

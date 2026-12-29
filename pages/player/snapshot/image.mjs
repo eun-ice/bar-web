@@ -1,17 +1,22 @@
 // The snapshot of an engine as one file, readable while it comes:
-//   magic "BWSN", u32 format version, u32 length of the head, the head (JSON), then the contents
-//   of the head's `files` and `pieces` (pieces.mjs) and the memory's used pages, in order.
-// The head: {memoryBytes, groups, files, pieces, links, directories, streams, ...}. `groups` are the
+//   magic "BWSN", u32 format version, u32 length of the head, the head's SHA-256, the head (JSON),
+//   then the contents of the head's `files` and `pieces` (pieces.mjs) and the memory's used pages,
+//   in order. The head has their hash (running-hash.mjs), so an image with a wrong byte is refused.
+// The head: {hash, memoryBytes, groups, files, pieces, links, directories, streams, ...}. `groups` are the
 // used pages, [{width, runs}] with runs of [first page, count]; all others are zero, as a new memory
 // is. A group's pages are stored slice by slice as records of `width` bytes (columns.mjs).
 
+import { hex } from "../data/bytes.mjs";
 import { fromColumns, toColumns } from "./columns.mjs";
+import { RunningHash, sha256 } from "./running-hash.mjs";
 
-export const IMAGE_VERSION = 2;
+export const IMAGE_VERSION = 3;
 export const PAGE_BYTES = 4096;
 const SLICE_PAGES = 8;
 const MAGIC = 0x4e535742; // "BWSN"
 const PREFIX_BYTES = 12;
+const HASH_BYTES = 32;
+const MOST_HEAD_BYTES = 2 ** 24; // a wrong length is not worth its memory
 
 function isZero(words, from, to) {
   for (let i = from; i < to; i++) if (words[i] !== 0n) return false;
@@ -65,28 +70,37 @@ export function copyMemory(memory, groups = [{ width: 1, runs: usedRuns(memory) 
 const listed = (contents) =>
   contents.map(({ bytes, ...rest }) => ({ ...rest, size: bytes.length }));
 
+async function hashOf(contents) {
+  const hash = new RunningHash();
+  for (const bytes of contents) await hash.add(bytes);
+  return hash.result();
+}
+
+async function prefixOf(text) {
+  const prefix = new Uint8Array(PREFIX_BYTES + HASH_BYTES);
+  const view = new DataView(prefix.buffer);
+  view.setUint32(0, MAGIC, true);
+  view.setUint32(4, IMAGE_VERSION, true);
+  view.setUint32(8, text.length, true);
+  prefix.set(await sha256(text), PREFIX_BYTES);
+  return prefix;
+}
+
 // copy: copyMemory's. `files`: [{path, bytes}], `pieces`: [{path, at, bytes}]. Answers the image in
 // parts.
-export function imageParts({ pages, ...memory }, { files = [], pieces = [], ...head }) {
-  const text = new TextEncoder().encode(
-    JSON.stringify({ ...head, ...memory, files: listed(files), pieces: listed(pieces) }),
-  );
-  const prefix = new DataView(new ArrayBuffer(PREFIX_BYTES));
-  prefix.setUint32(0, MAGIC, true);
-  prefix.setUint32(4, IMAGE_VERSION, true);
-  prefix.setUint32(8, text.length, true);
-  return [
-    new Uint8Array(prefix.buffer),
-    text,
-    ...[...files, ...pieces].map(({ bytes }) => bytes),
-    ...pages,
-  ];
+export async function imageParts({ pages, ...memory }, { files = [], pieces = [], ...head }) {
+  const contents = [...[...files, ...pieces].map(({ bytes }) => bytes), ...pages];
+  const lists = { files: listed(files), pieces: listed(pieces) };
+  const hash = await hashOf(contents);
+  const text = new TextEncoder().encode(JSON.stringify({ ...head, ...memory, ...lists, hash }));
+  return [await prefixOf(text), text, ...contents];
 }
 
 // Fills byte arrays one after the other from the stream's chunks.
 class Filler {
   #reader;
   #chunk = new Uint8Array(0);
+  hash = null; // a RunningHash that hears what is filled from now on
 
   constructor(stream) {
     this.#reader = stream.getReader();
@@ -98,6 +112,7 @@ class Filler {
       if (this.#chunk.length === 0) await this.#next();
       const part = this.#chunk.subarray(0, target.length - filled);
       target.set(part, filled);
+      await this.hash?.add(part);
       filled += part.length;
       this.#chunk = this.#chunk.subarray(part.length);
     }
@@ -111,12 +126,18 @@ class Filler {
   }
 }
 
+const DAMAGED = "the snapshot arrived damaged";
+
 async function readHead(filler) {
   const prefix = new DataView((await filler.fill(new Uint8Array(PREFIX_BYTES))).buffer);
   if (prefix.getUint32(0, true) !== MAGIC) throw new Error("not a snapshot");
   const version = prefix.getUint32(4, true);
   if (version !== IMAGE_VERSION) throw new Error(`a snapshot of format ${version}`);
-  const text = await filler.fill(new Uint8Array(prefix.getUint32(8, true)));
+  const length = prefix.getUint32(8, true);
+  if (length > MOST_HEAD_BYTES) throw new Error(DAMAGED);
+  const hash = await filler.fill(new Uint8Array(HASH_BYTES));
+  const text = await filler.fill(new Uint8Array(length));
+  if (hex(await sha256(text)) !== hex(hash)) throw new Error(DAMAGED);
   return JSON.parse(new TextDecoder().decode(text));
 }
 
@@ -140,11 +161,13 @@ async function fillGroup(filler, memory, { width, runs }, onPages) {
 
 // Reads an image from a stream of bytes. `makeMemory(head)` gives the memory's bytes, all zero,
 // once the head is there. Answers the head with the contents of the files and pieces.
+// An image whose bytes are not the ones it was made with is refused at its end.
 // onRead(share) hears how much of the memory has come, from 0 to 1.
 export async function readImage(stream, makeMemory, onRead = () => {}) {
   const filler = new Filler(stream);
-  const head = await readHead(filler);
+  const { hash, ...head } = await readHead(filler);
   const memory = makeMemory(head);
+  filler.hash = new RunningHash();
   const contents = async (list) => {
     const filled = [];
     for (const { size, ...rest } of list)
@@ -160,5 +183,6 @@ export async function readImage(stream, makeMemory, onRead = () => {}) {
     onRead(read / pages);
   };
   for (const group of head.groups) await fillGroup(filler, memory, group, onPages);
+  if ((await filler.hash.result()) !== hash) throw new Error(DAMAGED);
   return { ...head, files, pieces };
 }

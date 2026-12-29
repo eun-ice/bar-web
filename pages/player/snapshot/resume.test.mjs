@@ -5,7 +5,7 @@ import { copyMemory, imageParts } from "./image.mjs";
 import { fetchSnapshot, snapshotMemory } from "./resume.mjs";
 
 const DEVICE = { arch: "wasm32", phone: false };
-const IMAGE = new Blob(imageParts(copyMemory(new Uint8Array(65536).fill(1)), {}));
+const IMAGE = new Blob(await imageParts(copyMemory(new Uint8Array(65536).fill(1)), {}));
 
 // A host that sends `body`, and whether the page has ended the download.
 function hostOf(body) {

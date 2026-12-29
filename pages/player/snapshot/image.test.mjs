@@ -21,7 +21,7 @@ const streamOf = (parts) => new Blob(parts).stream();
 async function roundTrip(memory, state, groups) {
   let restored;
   const image = await readImage(
-    streamOf(imageParts(copyMemory(memory, groups), state)),
+    streamOf(await imageParts(copyMemory(memory, groups), state)),
     ({ memoryBytes }) => {
       restored = new Uint8Array(memoryBytes);
       return restored;
@@ -75,7 +75,7 @@ test("an image gives back the files and the rest of the head", async () => {
 });
 
 test("it is told how much of the memory has come", async () => {
-  const parts = imageParts(copyMemory(memoryWith(40, [0, 1, 20, 21])), {});
+  const parts = await imageParts(copyMemory(memoryWith(40, [0, 1, 20, 21])), {});
   const shares = [];
   await readImage(
     streamOf(parts),
@@ -86,7 +86,7 @@ test("it is told how much of the memory has come", async () => {
 });
 
 test("an image that ends too early is refused", async () => {
-  const parts = imageParts(copyMemory(memoryWith(4, [2])), {});
+  const parts = await imageParts(copyMemory(memoryWith(4, [2])), {});
   await assert.rejects(
     readImage(streamOf(parts.slice(0, -1)), () => new Uint8Array(4 * PAGE_BYTES)),
     /ends too early/,
@@ -101,6 +101,43 @@ test("another file is refused", async () => {
 });
 
 test("the head can be read alone", async () => {
-  const parts = imageParts(copyMemory(memoryWith(4, [2])), { threads: 3 });
+  const parts = await imageParts(copyMemory(memoryWith(4, [2])), { threads: 3 });
   assert.equal((await headOf(streamOf(parts.slice(0, 2)))).threads, 3);
+});
+
+// An image with a file and pages of both kinds, and where its parts begin.
+async function sampleImage() {
+  const groups = [
+    { width: 1, runs: [[0, 1]] },
+    { width: 40, runs: [[8, 1]] },
+  ];
+  const files = [{ path: "/write/a.txt", bytes: new Uint8Array(100).fill(7) }];
+  const memory = memoryWith(300, [0, 8]);
+  const parts = await imageParts(copyMemory(memory, groups), { files });
+  const [head, file, page, records] = parts
+    .slice(0, 4)
+    .map((_, i) => parts.slice(0, i + 1).reduce((sum, { length }) => sum + length, 0));
+  return { bytes: await new Blob(parts).bytes(), at: { prefix: 12, head, file, page, records } };
+}
+
+test("one changed byte anywhere is found", async () => {
+  const { bytes, at } = await sampleImage();
+  for (const [part, start] of Object.entries(at)) {
+    const damaged = bytes.slice();
+    damaged[start + 20] ^= 1;
+    const reading = readImage(streamOf([damaged]), () => new Uint8Array(300 * PAGE_BYTES));
+    await assert.rejects(reading, /arrived damaged/, part);
+  }
+});
+
+test("a wrong length of the head is found before memory is taken for it", async () => {
+  const { bytes } = await sampleImage();
+  bytes[11] = 0xff;
+  await assert.rejects(headOf(streamOf([bytes])), /arrived damaged/);
+});
+
+test("an image of an older format is refused by its version", async () => {
+  const { bytes } = await sampleImage();
+  bytes[4] = 2;
+  await assert.rejects(headOf(streamOf([bytes])), /a snapshot of format 2/);
 });

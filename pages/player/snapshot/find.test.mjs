@@ -43,9 +43,9 @@ test("an engine that is not a stored package has no snapshots, and none are aske
   assert.deepEqual(asked, []);
 });
 
-const imageOf = (description) =>
-  new Blob(imageParts(copyMemory(new Uint8Array(65536)), { description }));
-const serving = (blob) => async () => ({ ok: true, body: blob.stream() });
+const imageOf = async (description) =>
+  new Blob(await imageParts(copyMemory(new Uint8Array(65536)), { description }));
+const serving = (image) => async () => ({ ok: true, body: (await image).stream() });
 
 async function brought(imageDescription, fetchFn = serving(imageOf(imageDescription))) {
   const failures = [];
