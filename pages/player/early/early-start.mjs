@@ -17,7 +17,8 @@ import { minimapSize } from "../features/minimap-size.mjs";
 import { TOP_BAR_LEFT } from "../features/minimap-size-model.mjs";
 import { overlayContext } from "../features/overlays.mjs";
 import { startBoxes } from "../features/start-boxes.mjs";
-import { startPlacing } from "../features/start-placing.mjs";
+import { lookAtBox, startPlacing } from "../features/start-placing.mjs";
+import { ownBox } from "../features/start-placing-model.mjs";
 import { startOutlines } from "../skirmish/setup.mjs";
 import { createPlaySink } from "../skirmish/touch-play.mjs";
 import { wireTouchCamera } from "../ui/touch-camera.mjs";
@@ -100,6 +101,8 @@ export async function startEarly(parent, { setup, early, rendering, quality, las
   );
   const answers = createEarlyAnswers(setup, viewer.mapSize(), early.colours);
   const { query } = answers;
+  // before the first frame, which can take seconds where there is no real graphics card
+  lookAtBox(viewer, ownBox(await query("startboxes")));
   const line = mountLoadLine({ lastMs });
   const minimap = mountMinimap(root, viewer, canvas);
   const known = { spots: Promise.resolve(early.spots), units: Promise.resolve(new Map()) };
