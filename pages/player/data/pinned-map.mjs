@@ -29,9 +29,9 @@ const PINNED = {
 	voidwater = false,
 }`,
   // [from, to] of the archive's bytes, on whole blocks of the engine's read cache (128 KiB).
-  // They hold the small files, one ground texture, the heights and metal, the trees and the index.
+  // They hold the small files, the heights and metal, the trees and the index.
   parts: [
-    [0, 3932160],
+    [0, 262144],
     [4063232, 4980736],
     [23855104, 24903680],
     [25427968, 25442962],
