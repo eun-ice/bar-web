@@ -906,6 +906,7 @@ async function run(asked) {
     timings.firstFrame = performance.now();
     blockCache?.shrink(BLOCKS_IN_PLAY);
     fallback?.release();
+    engine.module()?.endIdleThreads?.(); // the load leaves many; an engine without it keeps them
     helper?.tidy(); // the store's leftovers, now that the load no longer waits on the store
   };
   const helper = inputs.fallback
