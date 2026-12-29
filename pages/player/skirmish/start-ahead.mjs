@@ -10,11 +10,9 @@
 //   ahead.take()                    the worker, for the start, or null where nothing was begun
 
 import { pinnedMap } from "../data/pinned-map.mjs";
+import { makeSimWorker } from "../replay/make-sim-worker.mjs";
 
 export const SETTLE_MS = 500;
-
-export const makeSimWorker = () =>
-  new Worker(new URL("../replay/sim-worker.mjs", import.meta.url), { type: "module", name: "sim" });
 
 // Below this the card's own pictures need all of the link.
 const TOO_SLOW = new Set(["slow-2g", "2g"]);

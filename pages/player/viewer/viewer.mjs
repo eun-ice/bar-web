@@ -28,7 +28,9 @@ import { errorText } from "../replay/error-text.mjs";
 import { loadMemory } from "../replay/load-memory.mjs";
 import { QUIET_MS } from "../replay/load-quiet.mjs";
 import { createLoading } from "../replay/loading.mjs";
+import { makeSimWorker } from "../replay/make-sim-worker.mjs";
 import { requestInfo } from "../replay/replay-link.mjs";
+import { didNotLoad } from "../replay/sturdy-worker.mjs";
 import { startPlay } from "../skirmish/play.mjs";
 import { createEngineWatch, logButton, statusLine } from "../spectate/engine-watch.mjs";
 import { watchHandoverPing } from "../spectate/game-ping.mjs";
@@ -128,13 +130,19 @@ export function watchWorker(worker, run) {
     if (data.error) finished({ error: data.error, reason: data.reason, host: data.host });
   };
   worker.onerror = (event) => {
-    trackError("worker", { message: event.message, stack: placeOf(event) }, { worker: "engine" });
-    loading.receive({ error: `worker error: ${event.message}` });
-    finished({ error: `worker error: ${event.message}` });
+    const failure = workerFailure(event);
+    trackError("worker", { message: failure.error, stack: placeOf(event) }, { worker: "engine" });
+    loading.receive(failure);
+    finished(failure);
   };
   usageHandle()?.attachLog(() => run.log); // the engine's last lines go with a failure's error
   return { engineReady, done };
 }
+
+const workerFailure = (event) =>
+  didNotLoad(event)
+    ? { error: "the engine's worker did not load", reason: "network" }
+    : { error: `worker error: ${event.message}` };
 
 export const placeOf = (event) =>
   event.filename ? `    at ${event.filename}:${event.lineno ?? 0}:${event.colno ?? 0}` : "";
@@ -511,10 +519,7 @@ export async function startViewer(manifestUrl, page, options, request = {}, harn
   const { status } = page;
   // an index lookup failure ends the start here
   if (request.index) request = { ...request, info: await requestInfo(request) };
-  const worker = new Worker(new URL("../replay/sim-worker.mjs", import.meta.url), {
-    type: "module",
-    name: "sim",
-  });
+  const worker = makeSimWorker();
   const run = { log: [], phases: [], status: "starting", viewer: null, measured: {} };
   run.frames = request.frames;
   run.desynced = desyncNotice(() => run.ui?.ui.toasts);

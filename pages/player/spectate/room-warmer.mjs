@@ -6,17 +6,19 @@ import { allowedOrigins } from "../../shared/own-address.mjs";
 import { pagesOf } from "../../shared/page-addresses.mjs";
 import { defaultEngine, engineBuild } from "../../shared/site-engines.mjs";
 import { engineArch, engineDevice } from "../../ui/engine-support.mjs";
+import { makeSimWorker } from "../replay/make-sim-worker.mjs";
 import { createWarmer, warmRequest } from "../replay/warm-up.mjs";
 import { FIXED_SETUP } from "../skirmish/setup.mjs";
 
 // The data sources add "/<path>" themselves.
 const bare = (address) => address.replace(/\/+$/, "");
 
-const simWorker = () =>
-  new Worker(new URL("../replay/sim-worker.mjs", import.meta.url), { type: "module" });
-
 export function createRoomWarmer(site, options = {}) {
-  const { here = globalThis.location.href, makeWorker = simWorker, onShare = () => {} } = options;
+  const {
+    here = globalThis.location.href,
+    makeWorker = makeSimWorker,
+    onShare = () => {},
+  } = options;
   const { lobby = true } = options;
   const engine = engineBuild(defaultEngine(site), { lobby });
   const manifest = new URL(engine?.manifest ?? "/manifest.json", here).href;

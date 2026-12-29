@@ -30,6 +30,7 @@ import { installCensus } from "../memory/census.mjs";
 import { watchMemory } from "../memory/memory-watch.mjs";
 import { errorText } from "../replay/error-text.mjs";
 import { loadMemory } from "../replay/load-memory.mjs";
+import { makeSimWorker } from "../replay/make-sim-worker.mjs";
 import { mountSound } from "../sound/mount-sound.mjs";
 import { watchHandoverPing } from "../spectate/game-ping.mjs";
 import { framedLobby, reportConnect } from "../spectate/handover.mjs";
@@ -81,7 +82,6 @@ import { startPlay } from "./play.mjs";
 import { hostEnded, playedOut } from "./room-end.mjs";
 import { battleOutlines, PLAYER_ALLY_TEAM, PLAYER_TEAM, startOutlines } from "./setup.mjs";
 import { bottomOfLabels, mountSpeedControl } from "./speed-control.mjs";
-import { makeSimWorker } from "./start-ahead.mjs";
 import { isDuel, teamNames } from "./team-names.mjs";
 import {
   gameSeconds,

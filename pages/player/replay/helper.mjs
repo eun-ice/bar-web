@@ -12,15 +12,19 @@ import { poolPath } from "../data/rapid.mjs";
 import { helperSummary } from "./helper-summary.mjs";
 import { LoadError } from "./load-error.mjs";
 import { memberPart } from "./pack-store.mjs";
+import { sturdyWorker } from "./sturdy-worker.mjs";
 import { createCaller, createShared } from "./sync-bridge.mjs";
 
 const STOP_MS = 5000;
 
 const makeHelper = () =>
-  new Worker(new URL("./fallback-worker.mjs", import.meta.url), {
-    type: "module",
-    name: "fallback",
-  });
+  sturdyWorker(
+    () =>
+      new Worker(new URL("./fallback-worker.mjs", import.meta.url), {
+        type: "module",
+        name: "fallback",
+      }),
+  );
 
 // A worker whose program did not come says so without a message.
 const helperFailure = (message) =>
