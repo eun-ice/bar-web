@@ -7,6 +7,21 @@ import { firstFound } from "./map-files.mjs";
 
 const MODEL_FILES_AT_ONCE = 8;
 
+// A model of the map's own cannot be read before the map is there. The read fails for now and does not
+// wait, or the map's trees and rocks would hold all of the model loader's places and the units wait
+// behind them. The loader asks again once the map is stored.
+function readOnceStored(viewer, mapStored) {
+  let stored = false;
+  mapStored.then(() => {
+    stored = true;
+    viewer.retryLost();
+  });
+  return async (path) => {
+    if (!stored) throw new Error(`${path}: the map is not there yet`);
+    return viewer.findAsset(path);
+  };
+}
+
 // The page reads game files itself where the worker offers them: the engine would wait for
 // each download on its simulation thread (game-files.mjs). The rest goes through the engine.
 // `readModel`: for the model loader, whose files do not wait behind the panels' many pictures;
@@ -22,7 +37,7 @@ export function pageReads(viewer, gameFiles, { mapStored = Promise.resolve() } =
   const preview = (path) => files.readNow(previewName(path)).catch(() => null);
   return {
     read: firstFound(read, engineRead),
-    readModel: firstFound(readModel, engineRead),
+    readModel: firstFound(readModel, readOnceStored(viewer, mapStored)),
     preview,
     stats: files.stats,
     atOnce: MODEL_FILES_AT_ONCE,
