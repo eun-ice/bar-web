@@ -61,12 +61,22 @@ test("a stored pack is not asked for again, and nothing is lacking", async () =>
   assert.deepEqual((await lackingEngineFiles(dir, MANIFEST)).missing, []);
 });
 
-test("a device that has the single files does not ask for the pack", async () => {
+test("a device that has the single files takes the pack all the same, once", async () => {
   const dir = fakeDirectory("singles");
   await sync(dir, SINGLES, host());
   const served = host();
+  await sync(dir, MANIFEST, served);
   const files = await sync(dir, MANIFEST, served);
-  assert.deepEqual(served.asked, []);
+  assert.deepEqual(served.asked, [PACK_URL]);
+  assert.deepEqual(await textsOf(files), Object.values(TEXTS));
+});
+
+test("a device that has the single files uses them where the pack cannot be had", async () => {
+  const dir = fakeDirectory("singles alone");
+  await sync(dir, SINGLES, host());
+  const served = host(null);
+  const files = await sync(dir, MANIFEST, served);
+  assert.deepEqual(served.asked, [PACK_URL]);
   assert.deepEqual(await textsOf(files), Object.values(TEXTS));
 });
 
