@@ -97,3 +97,16 @@ test("what was brought is there once it has come, for its setup alone", async ()
   assert.equal(ahead.brought(FIXED_SETUP), "inputs");
   assert.equal(ahead.brought(other), null);
 });
+
+test("once no start needs it, all that is under way ends, and the same choice begins anew", async () => {
+  const { loads, ahead } = recordedLoads();
+  ahead.end();
+  ahead.bring(FIXED_SETUP);
+  await turn();
+  ahead.end();
+  const { choice, map } = loads[0].signals;
+  assert.deepEqual([choice.aborted, map.aborted], [true, true]);
+  ahead.bring(FIXED_SETUP);
+  await turn();
+  assert.equal(loads.length, 2);
+});

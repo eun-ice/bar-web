@@ -70,6 +70,13 @@ test("another map than the first is not fetched ahead", async () => {
   assert.equal(ahead.take(), null);
 });
 
+test("another map than the first ends what is on its way", async () => {
+  const { made, ahead } = aheadWith();
+  await ahead.choose(SETUP);
+  await ahead.choose(setupOf("other", { fileName: "hooked_1.1.1" }));
+  assert.deepEqual(made[0].sent.at(-1), { endAhead: true });
+});
+
 test("a start pressed before anything was begun takes nothing, and nothing begins after it", async () => {
   const { made, ahead } = aheadWith();
   const chosen = ahead.choose(SETUP);

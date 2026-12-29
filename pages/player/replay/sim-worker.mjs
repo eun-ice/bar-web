@@ -24,6 +24,7 @@
 //   ahead          true: fetch what a run needs until its map shows, and wait. The next such message
 //                  is another choice, the first without it the run, which takes over what has come and
 //                  what is under way (content-ahead.mjs). Nothing is told before the run (outbox.mjs).
+//   endAhead       true: no run needs what is on its way so far
 // Messages to the page: {phase}, {log: [lines]}, {progress}, {line: "lost" | "back"} (line.mjs),
 // {done: result}, {error, step, file, reason} (load-error.mjs), {news: port}, on which the
 // helper tells its downloads, {mapStored: true} once the map's whole archive is there, and {engine: {memory, renderInterface, gameFiles}} once the engine
@@ -1153,6 +1154,7 @@ function report({ module, manifest, expected, files, splat, exit, timings, reads
 }
 
 self.onmessage = async ({ data }) => {
+  if (data.endAhead) return contentAhead?.end();
   if (data.ahead) return bringAhead(data);
   if (data.memoryCensus) installCensus(self);
   try {

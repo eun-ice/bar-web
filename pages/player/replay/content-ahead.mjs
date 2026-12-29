@@ -4,6 +4,7 @@
 //     signals.map ends what serves any choice of the map, signals.choice what serves this one alone
 //   ahead.bring(setup)   the card's choice now
 //   ahead.take(setup)    the start's: what was brought for it, or is on its way
+//   ahead.end()          no start needs what is on its way
 //   ahead.brought(setup) what is there for it already, or null
 // Another map ends the downloads of the last. The same map with other packs (a side of Legion) goes
 // on after them, and finds nearly all of it there.
@@ -38,8 +39,14 @@ export function createContentAhead(load) {
     );
     current = mine;
   };
+  const end = () => {
+    current?.choice.abort();
+    current?.control.abort();
+    current = null;
+  };
   return {
     bring,
+    end,
     brought: (setup) => (current?.key === keyOf(setup) ? current.brought : null),
     take(setup) {
       bring(setup);
