@@ -160,7 +160,7 @@ function startAhead(request) {
 }
 
 // The card is skipped with start=1 or a check. `ahead` hears of each choice on it (start-ahead.mjs).
-async function chosenSetup(options, { source, barb, thumbs, ahead }) {
+async function chosenSetup(options, { source, arch, barb, thumbs, ahead }) {
   const choices = choicesFrom(params);
   const address = addressChoicesFrom(params);
   const loading = loadScenarios(source, FIXED_SETUP.game, SCENARIOS);
@@ -169,7 +169,8 @@ async function chosenSetup(options, { source, barb, thumbs, ahead }) {
     async (picked) => {
       const known = { scenarios: await loading, address };
       const setup = setupOf(runnableChoices(picked, barb), Math.random, known);
-      return { ...setup, playerName: keptName(browserStorage()) ?? setup.playerName };
+      const playerName = keptName(browserStorage()) ?? setup.playerName;
+      return archSetup({ ...setup, playerName }, arch);
     },
     { keyOf: JSON.stringify },
   );
@@ -263,10 +264,10 @@ async function playGame(options) {
     origins,
     ...startRequest(options),
   });
-  const chosen = hosted || net ? null : await chosenSetup(options, { source, barb, thumbs, ahead });
+  const chosen =
+    hosted || net ? null : await chosenSetup(options, { source, arch, barb, thumbs, ahead });
   if (!runsCheck(options)) keepStorage(); // nobody waits for the browser's answer
-  const played = hosted ? hosted.setup : chosen?.setup;
-  const setup = played && archSetup(played, arch);
+  const setup = hosted ? archSetup(hosted.setup, arch) : chosen?.setup;
   const withBarb = net ? net.ai === "BARb" : needsBarb(setup);
   const engine = gameEngine({ barb, barbManifest, manifest, withBarb });
   await checkEngine({ manifest: engine, light, source, setup });
