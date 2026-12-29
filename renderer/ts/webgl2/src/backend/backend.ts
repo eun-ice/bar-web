@@ -110,6 +110,7 @@ export class GlBackend implements Backend {
   readonly caps: BackendCaps;
   readonly glCaps: GlCaps;
   readonly models: ModelsGl;
+  readonly tellsDone = false; // idle() has to ask until it is
   onLost: ((lost: Lost) => void) | null = null;
   private readonly gl: WebGL2RenderingContext;
   private readonly canvas: HTMLCanvasElement | OffscreenCanvas;

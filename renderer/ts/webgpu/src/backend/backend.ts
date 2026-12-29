@@ -42,6 +42,7 @@ class Offscreen implements DrawTarget {
 export class WebGpuBackend implements Backend {
   /** A pass was left out whose pipeline is still being made. */
   unfinished = false;
+  readonly tellsDone = true;
   readonly caps: BackendCaps;
   onLost: ((lost: Lost) => void) | null = null;
   private readonly device: GPUDevice; // makes the resources that dispose frees

@@ -73,6 +73,8 @@ export interface Backend {
   showGround: boolean;
   /** Whether the last frame drawn left something out that one of the next will have. */
   readonly unfinished: boolean;
+  /** Whether the GPU tells by itself when it is done (idle), so that every frame may ask. */
+  readonly tellsDone: boolean;
   /** Called once if the device or context is lost; nothing is drawn after. */
   onLost: ((lost: Lost) => void) | null;
 

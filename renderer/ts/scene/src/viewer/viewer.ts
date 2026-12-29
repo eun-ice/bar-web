@@ -62,6 +62,7 @@ import {
   DEFAULT_LOAD_BYTES_PER_FRAME,
   type IconAssets,
 } from "./asset-loading.ts";
+import { Backlog } from "./backlog.ts";
 import { type Benchmark, benchmark } from "./benchmark.ts";
 import { CameraWatch, DrawRest } from "./draw-rest.ts";
 import { type GpuMemory, gpuMemory } from "./gpu-memory.ts";
@@ -115,11 +116,13 @@ export class Viewer {
   private readonly input: CameraInput;
   private readonly size: ViewSize = { width: 1, height: 1, pixelRatio: 1, screenSide: 0 };
   private readonly rest = new DrawRest();
+  private readonly backlog = new Backlog();
   private readonly cameraWatch = new CameraWatch();
   private readonly wholeMap = new WholeMap();
   private readonly listening = new AbortController();
   private publishSeen = -1;
   private lastNow = 0;
+  private heldMs = 0; // that the next frame has waited for the graphics
   private lastDrawn = false; // the last animation frame was drawn, not left out
   private running = false;
   private capture: PendingCapture | null = null;
@@ -1046,10 +1049,16 @@ export class Viewer {
     this.lastNow = now;
     this.input.update(interval / 1000);
     if (this.resize() || this.changed()) this.rest.stir(now);
-    if (this.rest.due(now, this.playback.paused)) this.draw(now, interval, started);
-    else this.lastDrawn = false;
+    if (this.backlog.full(now)) this.heldMs += interval;
+    else this.drawDue(now, interval + this.heldMs, started);
     requestAnimationFrame(this.tick);
   };
+
+  private drawDue(now: number, interval: number, started: number): void {
+    this.heldMs = 0;
+    if (this.rest.due(now, this.playback.paused)) this.draw(now, interval, started);
+    else this.lastDrawn = false;
+  }
 
   // Whether there is something new to draw that no input told of: the camera moved, a simulation
   // frame came (a seek), a picture is asked for, models are loading (each frame takes a share) or the
@@ -1073,6 +1082,7 @@ export class Viewer {
     this.capture = null;
     if (capture) this.drawCapture(capture, now);
     else this.backend.render(this.prepare(now));
+    if (this.backend.tellsDone) this.backlog.sent(started, this.backend.idle());
     this.framesDrawn++;
     this.loading.frameDrawn();
     this.cpuTimes.add(performance.now() - started);
