@@ -317,12 +317,6 @@ void Feed::RenderUnitDestroyed(int unit)
 		pendingFlags[id] = 0;
 }
 
-void Feed::CopyHeights()
-{
-	const std::span<float> published = PublishedHeights();
-	std::ranges::copy(Spring::GetCornerHeights().heights.first(published.size()), published.begin());
-}
-
 void Feed::PublishFrame(int frame, std::chrono::steady_clock::time_point start)
 {
 	PublishTeamColours();

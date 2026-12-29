@@ -3,8 +3,6 @@
 
 #include "RenderInterfaceFeed.h"
 
-#include <algorithm>
-
 using namespace RenderInterface;
 
 namespace {
@@ -72,18 +70,6 @@ TEST("a frame has a record for every live unit")
 	CHECK_EQ(slot->unitCount, 2u);
 	CHECK_EQ(RecordAt(*slot, 0).id, 3u);
 	CHECK_EQ(RecordAt(*slot, 1).team, 1);
-}
-
-TEST("the published heights can be left out and copied again")
-{
-	World();
-	StandIn::Get().cornerHeights[4] = 12.5f;
-	Feed feed;
-	CHECK(feed.PublishedHeights().empty());
-	feed.Allocate();
-	std::ranges::fill(feed.PublishedHeights(), 0.0f);
-	feed.CopyHeights();
-	CHECK_EQ(feed.PublishedHeights()[4], 12.5f);
 }
 
 TEST("a new unit's first record is flagged created")

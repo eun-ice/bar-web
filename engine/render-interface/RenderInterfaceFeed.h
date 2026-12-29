@@ -49,11 +49,6 @@ public:
 	void Explosion(const Spring::Explosion& explosion);
 	void HeightMapChanged(int x1, int z1, int x2, int z2) { terrain.Changed(x1, z1, x2, z2); }
 
-	// The block's copy of the heightmap (none before there is a block), which a memory snapshot
-	// leaves out, and the copying again.
-	std::span<float> PublishedHeights() { return Allocated() ? block->Heights() : std::span<float>{}; }
-	void CopyHeights();
-
 	// After a simulation frame, once the block exists: publishes the frame. start: when the
 	// call-in began (for the timing).
 	void PublishFrame(int frame, std::chrono::steady_clock::time_point start);
