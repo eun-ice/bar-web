@@ -43,6 +43,12 @@ test("a 404 for a list of packs is an answer, for a pack it is not", () => {
   assert.equal(isOptional(`${packs}/${"a".repeat(64)}.pack.br`), false);
 });
 
+test("a 404 for an engine's list of snapshots is an answer, for a snapshot it is not", () => {
+  const snapshots = "https://data.example/content/snapshots/2026.01.01-engine";
+  assert.equal(isOptional(`${snapshots}/index.json`), true);
+  assert.equal(isOptional(`${snapshots}/0123456789abcdef.snap.br`), false);
+});
+
 test("a bundle list's 404 is an answer, any other file's is not", () => {
   const list = `https://data.example/content/bundles/${"a".repeat(32)}.json`;
   assert.equal(isOptional(list), true);
