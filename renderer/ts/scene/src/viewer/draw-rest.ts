@@ -23,6 +23,7 @@ const STIRRING = ["pointerdown", "pointermove", "pointerup", "wheel", "keydown",
 export class DrawRest {
   private stirredAt = Number.NEGATIVE_INFINITY;
   private drawnAt = Number.NEGATIVE_INFINITY;
+  private wanted = false;
   private calmFrom: number | null = null;
   private askedAt = Number.NEGATIVE_INFINITY;
   private frameMs = 0; // the longest time between two askings since the last frame: what it took
@@ -55,13 +56,20 @@ export class DrawRest {
     this.stirredAt = now;
   }
 
+  /** The next frame is due at once, whatever the last one took: the player waits for an answer. */
+  want(): void {
+    this.wanted = true;
+  }
+
   /** Whether a frame is due at `now`; it is then taken as drawn. */
   due(now: number, paused: boolean): boolean {
     const unseen = this.stirredAt > this.drawnAt; // by a frame, as one that rested has yet to show it
     const awake = !paused || unseen || now - this.stirredAt < AWAKE_MS;
-    if (this.calmFrom !== null && this.recovers(now)) return false;
-    if (!awake && now - this.drawnAt < this.restMs(now)) return false;
+    const recovers = this.calmFrom !== null && this.recovers(now);
+    if (!this.wanted && recovers) return false;
+    if (!this.wanted && !awake && now - this.drawnAt < this.restMs(now)) return false;
     this.drawnAt = now;
+    this.wanted = false;
     this.frameMs = 0;
     return true;
   }
