@@ -9,10 +9,10 @@
 // Another map ends the downloads of the last. The same map with other packs (a side of Legion) goes
 // on after them, and finds nearly all of it there.
 
-import { bakedSetup } from "../snapshot/side.mjs";
+import { bakedSetup } from "../snapshot/baked-setup.mjs";
 import { packGroupsFor } from "./start-packs.mjs";
 
-// What of a setup tells its files, and its snapshot (snapshot/side.mjs).
+// What of a setup tells its files, and its snapshot (snapshot/baked-setup.mjs).
 const keyOf = (setup) => JSON.stringify([packGroupsFor(setup), bakedSetup(setup)]);
 
 export function createContentAhead(load) {

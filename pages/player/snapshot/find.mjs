@@ -5,18 +5,19 @@ import { describeGame, sameGame } from "./description.mjs";
 import { findSnapshot, indexUrl, readIndex } from "./index-file.mjs";
 import { fetchSnapshot } from "./resume.mjs";
 
-// {url, bytes, description} of the snapshot to start from, or null. bytes: of its download.
+export const NONE = { snapshot: null, others: false };
+
+// {snapshot: {url, bytes, description} of the one to start from, or null, others: whether the host has
+// snapshots, but of other games only}. bytes: of its download.
 export async function snapshotFor(description, { contentBase, threads }, fetchFn = fetch) {
   const { package: enginePackage } = description.engine;
-  if (!enginePackage) return null;
+  if (!enginePackage) return NONE;
   const index = indexUrl(contentBase, enginePackage);
-  const found = await findSnapshot(await readIndex(index, fetchFn), description, threads);
-  if (!found) return null;
-  return {
-    url: new URL(found.file, new URL(index, globalThis.location?.href)).href,
-    bytes: found.bytes,
-    description,
-  };
+  const listed = await readIndex(index, fetchFn);
+  const found = await findSnapshot(listed, description, threads);
+  if (!found) return { snapshot: null, others: listed.length > 0 };
+  const url = new URL(found.file, new URL(index, globalThis.location?.href)).href;
+  return { snapshot: { url, bytes: found.bytes, description }, others: false };
 }
 
 // enginePackage: the id in the engine's manifest. A development site's build has none, and so no

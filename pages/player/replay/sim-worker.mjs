@@ -42,7 +42,8 @@ import { gunzip } from "../data/gzip.mjs";
 import { parseSdp } from "../data/rapid.mjs";
 import { censusOf, installCensus } from "../memory/census.mjs";
 import { HOST_PORT, startScriptOf } from "../skirmish/setup.mjs";
-import { NOTHING_FOUND, snapshotAhead } from "../snapshot/ahead.mjs";
+import { lostTo, NOTHING_FOUND, snapshotAhead } from "../snapshot/ahead.mjs";
+import { bakedSetup, commanderToTell, nameToTell } from "../snapshot/baked-setup.mjs";
 import { bringSnapshot } from "../snapshot/find.mjs";
 import {
   argumentsOf,
@@ -53,7 +54,6 @@ import {
 } from "../snapshot/game-start.mjs";
 import { partsOf, sizeByPieces } from "../snapshot/pieces.mjs";
 import { gameGoesOn, resumeFrom, snapshotConfig } from "../snapshot/resume.mjs";
-import { bakedSetup, commanderToTell } from "../snapshot/side.mjs";
 import { gameLoaded, planSnapshot, takeSnapshot } from "../snapshot/take.mjs";
 import { spectatedGame, websocketConfig } from "../spectate/worker/network-client.mjs";
 import { boundSocket, hostRoom } from "../spectate/worker/room-host.mjs";
@@ -828,6 +828,7 @@ async function luaUIOf(request, settings, fromSnapshot) {
     netPlayer: request.play === true,
     fromSnapshot,
     startUnit: fromSnapshot && commanderToTell(request.setup),
+    ownName: fromSnapshot && nameToTell(request.setup),
   });
   const files = await Promise.all(
     (luaUI?.files ?? []).map(async ({ path, text, url }) => ({
@@ -840,8 +841,8 @@ async function luaUIOf(request, settings, fromSnapshot) {
 
 // (snapshot/ahead.mjs) A start from the data host's snapshot of this game, its files opened.
 async function snapshotStart(manifest, request, { signal, onRead } = {}) {
-  const wanted = await findSnapshotOf(manifest, request);
-  if (!wanted) return NOTHING_FOUND;
+  const { snapshot: wanted, others } = await findSnapshotOf(manifest, request);
+  if (!wanted) return others ? lostTo("none-fits") : NOTHING_FOUND;
   const onFailure = (error) => note(`no start from the snapshot: ${errorText(error)}`);
   const options = { phone: request.phone, line, signal, onRead };
   const [snapshot, inputs] = await Promise.all([

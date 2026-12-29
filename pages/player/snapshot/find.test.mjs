@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { keyOf } from "./description.mjs";
-import { bringSnapshot, describeRun, snapshotFor } from "./find.mjs";
+import { bringSnapshot, describeRun, NONE, snapshotFor } from "./find.mjs";
 import { copyMemory, imageParts } from "./image.mjs";
 
 const RUN = {
@@ -26,20 +26,26 @@ async function hostOf(description, asked = []) {
 test("a game's snapshot is found beside its engine package's index", async () => {
   const game = await described();
   const asked = [];
-  const found = await snapshotFor(game, HOST, await hostOf(game, asked));
+  const { snapshot: found } = await snapshotFor(game, HOST, await hostOf(game, asked));
   assert.deepEqual(asked, ["https://data/snapshots/e1/index.json"]);
   assert.equal(found.url, "https://data/snapshots/e1/a.snap");
 });
 
-test("another game finds none", async () => {
+test("another game finds none, and that the host has some of others", async () => {
   const host = await hostOf(await described());
-  assert.equal(await snapshotFor(await described({ args: ["x"] }), HOST, host), null);
+  const found = await snapshotFor(await described({ args: ["x"] }), HOST, host);
+  assert.deepEqual(found, { snapshot: null, others: true });
+});
+
+test("a host without snapshots has none of other games either", async () => {
+  const missing = async () => ({ ok: false, status: 404 });
+  assert.deepEqual(await snapshotFor(await described(), HOST, missing), NONE);
 });
 
 test("an engine that is not a stored package has no snapshots, and none are asked for", async () => {
   const asked = [];
   const game = await described({ enginePackage: undefined });
-  assert.equal(await snapshotFor(game, HOST, await hostOf(game, asked)), null);
+  assert.deepEqual(await snapshotFor(game, HOST, await hostOf(game, asked)), NONE);
   assert.deepEqual(asked, []);
 });
 

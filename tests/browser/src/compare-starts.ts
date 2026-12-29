@@ -7,6 +7,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import type { Browser, BrowserContextOptions, Page } from "playwright-core";
+import { NAME_KEY } from "../../../pages/player/spectate/player-name.mjs";
 import { ACCEPTED_KEY } from "../../../pages/player/viewer/download-notice.mjs";
 import { launchHeadless } from "./browser.ts";
 import { differences, type Picture, type Region } from "./picture-difference.ts";
@@ -15,6 +16,7 @@ const USAGE = `usage: browser-test.sh --compare-starts [options] <address of the
   --size <w>x<h>       the window (default 1280x720)
   --phone              a touch screen of that size
   --setting <key=text> one of BAR's settings the player has kept, such as ui_scale_user=1.2 (repeatable)
+  --name <name>        the player's name (default Visitor, which no snapshot has)
   --loads <n>          games that load, which show what is chance (default 2)
   --out <dir>          folder for the pictures and logs (default ./compare-starts)`;
 
@@ -32,6 +34,7 @@ function options() {
       size: { type: "string", default: "1280x720" },
       phone: { type: "boolean", default: false },
       setting: { type: "string", multiple: true, default: [] },
+      name: { type: "string", default: "Visitor" },
       loads: { type: "string", default: "2" },
       out: { type: "string", default: "compare-starts" },
     },
@@ -44,6 +47,7 @@ function options() {
     viewport: { width, height },
     phone: values.phone,
     config: Object.fromEntries(values.setting.map((s) => s.split(/=(.*)/s).slice(0, 2))),
+    name: values.name,
     loads: Number(values.loads),
     out: resolve(values.out),
   };
@@ -59,11 +63,15 @@ function addressOf(address: string, fromSnapshot: boolean): string {
 }
 
 // A first visit, in a context of its own. The owner of a phone has agreed to the download.
-async function visit(browser: Browser, userAgent: string, { viewport, phone, config }: Options) {
+async function visit(
+  browser: Browser,
+  userAgent: string,
+  { viewport, phone, config, name }: Options,
+) {
   const touch: BrowserContextOptions = phone ? { isMobile: true, hasTouch: true } : {};
   const context = await browser.newContext({ viewport, userAgent, ...touch });
   const kept = JSON.stringify({ config, widgetData: null });
-  const stored = { "bar-web.bar-config": kept, [ACCEPTED_KEY]: "1" };
+  const stored = { "bar-web.bar-config": kept, [ACCEPTED_KEY]: "1", [NAME_KEY]: name };
   await context.addInitScript((entries) => Object.assign(localStorage, entries), stored);
   return context;
 }

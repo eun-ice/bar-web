@@ -6,6 +6,7 @@
 //   frames=N      the game ends at this frame (baked into a snapshot, as are logger and seed)
 //   logger=1      write each frame's checksum
 //   faction, map, teams, ai, ...   the skirmish page's choices (choices.mjs)
+//   name=NAME     the player's (default the one that a snapshot has)
 //   seed=N        the engine's random numbers
 //   settle=MS     time between the load and the start or the snapshot (default 3000)
 //   manifest, wasm, workers
@@ -46,6 +47,7 @@ function optionsFrom(params) {
     settle: number("settle", 3000),
     workers: number("workers", 4),
     seed: number("seed", 0),
+    name: params.get("name"),
     manifest: new URL(params.get("manifest") ?? "/manifest-barb.json", location.href).href,
     source: sourceFromParams(params),
   };
@@ -56,7 +58,8 @@ async function requestOf(options) {
   const limits = options.arch === WASM32 ? { maxUnits: WASM32_MAX_UNITS } : {};
   const seed = options.seed ? { seed: options.seed } : {};
   const chosen = setupOf(options.choices, Math.random, { address: options.address });
-  const setup = { ...chosen, ...limits, ...seed };
+  const named = options.name ? { playerName: options.name } : {};
+  const setup = { ...chosen, ...limits, ...seed, ...named };
   const { manifest, arch, source, workers } = options;
   const request = workerRequest(
     manifest,

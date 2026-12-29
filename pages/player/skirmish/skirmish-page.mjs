@@ -167,15 +167,18 @@ async function chosenSetup(options, { source, arch, barb, thumbs, ahead }) {
   const address = addressChoicesFrom(params);
   const loading = loadScenarios(source, FIXED_SETUP.game, SCENARIOS);
   // The same choices give the same setup: what was fetched ahead has the sides that were drawn.
-  const setupFor = remembered(
+  const drawnFor = remembered(
     async (picked) => {
       const known = { scenarios: await loading, address };
-      const setup = setupOf(runnableChoices(picked, barb), Math.random, known);
-      const playerName = keptName(browserStorage()) ?? setup.playerName;
-      return archSetup({ ...setup, playerName }, arch);
+      return archSetup(setupOf(runnableChoices(picked, barb), Math.random, known), arch);
     },
     { keyOf: JSON.stringify },
   );
+  // The name may change on the card.
+  const setupFor = async (picked) => {
+    const setup = await drawnFor(picked);
+    return { ...setup, playerName: keptName(browserStorage()) ?? setup.playerName };
+  };
   status.textContent = "";
   const asked =
     startsAtOnce(params) || runsCheck(options)

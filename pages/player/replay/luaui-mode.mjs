@@ -115,6 +115,7 @@ function barUi(own, uiOptions) {
 // measuring the orders' round trip unless `probes` is false.
 // `startUnit`: the commander to tell the game before it begins (luaui-start-unit.mjs).
 // `fromSnapshot`: the game goes on from a snapshot (snapshot/).
+// `ownName`: {name, baked}, the player's name and the one such a game has (barui mode alone).
 // `logger`: the replay logger runs beside BAR's panels.
 export function luaUIReplacement(mode, settings, uiOptions = {}) {
   if (luaUIIsOff(settings) || mode === "stub" || !LUAUI_MODES.includes(mode))

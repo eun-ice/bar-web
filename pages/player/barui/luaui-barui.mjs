@@ -135,6 +135,7 @@ const BRIDGE_URLS = {
   "rest.lua": new URL("./lua/rest.lua", import.meta.url),
   "commands.lua": new URL("./lua/commands.lua", import.meta.url),
   "fixes.lua": new URL("./lua/fixes.lua", import.meta.url),
+  "own-name.lua": new URL("./lua/own-name.lua", import.meta.url),
 };
 export const BRIDGE_FILES = Object.keys(BRIDGE_URLS);
 export const ADMITTED_FILE = "admitted.lua";
@@ -157,12 +158,23 @@ export function admittedLua(panels = ADMITTED_PANELS) {
 export const panelsOf = (files) =>
   files ? ADMITTED_PANELS.filter((p) => files.includes(p.file)) : ADMITTED_PANELS;
 
-// Read by profile.lua, panels.lua and rows.lua.
-export function optionsLua({ profile = false, passes = {}, pageMouse = [], hidden = [] } = {}) {
+const ownNameLua = (own) =>
+  own
+    ? `, ownName = { name = ${JSON.stringify(own.name)}, baked = ${JSON.stringify(own.baked)} }`
+    : "";
+
+// Read by profile.lua, panels.lua, rows.lua and own-name.lua.
+export function optionsLua({
+  profile = false,
+  passes = {},
+  pageMouse = [],
+  hidden = [],
+  ownName = null,
+} = {}) {
   const entries = Object.entries(passes).map(([file, c]) => `[${JSON.stringify(file)}] = "${c}"`);
   const mouse = pageMouse.map((file) => JSON.stringify(file)).join(", ");
   const rows = hidden.map((id) => JSON.stringify(id)).join(", ");
-  return `return { profile = ${profile ? "true" : "false"}, passes = { ${entries.join(", ")} }, pageMouse = { ${mouse} }, hidden = { ${rows} } }\n`;
+  return `return { profile = ${profile ? "true" : "false"}, passes = { ${entries.join(", ")} }, pageMouse = { ${mouse} }, hidden = { ${rows} }${ownNameLua(ownName)} }\n`;
 }
 
 const passesOf = (files) => (panelsOf(files).length > 0 ? supportPasses() : {});

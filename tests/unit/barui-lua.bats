@@ -67,3 +67,7 @@ run_lua_tests() {
 @test "BAR's players list makes room for the names it draws" {
   run_lua_tests fixes_test.lua
 }
+
+@test "a player's own name shows in a game from a snapshot that has another" {
+  run_lua_tests own_name_test.lua
+}

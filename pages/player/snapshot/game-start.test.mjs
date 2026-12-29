@@ -20,16 +20,19 @@ async function hostFetch() {
   return async () => ({ ok: true, json: async () => ({ format: 1, snapshots }) });
 }
 
-test("the snapshot of a start's game is found with its size, for either side of it", async () => {
+test("the snapshot of a start's game is found with its size, for either side and any name", async () => {
   const fetchFn = await hostFetch();
-  const cortex = { ...FIXED_SETUP, faction: "Cortex" };
-  for (const setup of [FIXED_SETUP, cortex])
-    assert.equal((await findSnapshotOf(MANIFEST, { ...REQUEST, setup }, fetchFn)).bytes, 13);
+  for (const own of [{}, { faction: "Cortex" }, { playerName: "Ann" }]) {
+    const setup = { ...FIXED_SETUP, ...own };
+    const { snapshot } = await findSnapshotOf(MANIFEST, { ...REQUEST, setup }, fetchFn);
+    assert.equal(snapshot.bytes, 13);
+  }
 });
 
 test("another game has none", async () => {
-  const setup = { ...FIXED_SETUP, playerName: "Ann" };
-  assert.equal(await findSnapshotOf(MANIFEST, { ...REQUEST, setup }, await hostFetch()), null);
+  const setup = { ...FIXED_SETUP, faction: "Legion" };
+  const found = await findSnapshotOf(MANIFEST, { ...REQUEST, setup }, await hostFetch());
+  assert.deepEqual(found, { snapshot: null, others: true });
 });
 
 test("none is looked for on another map, in a room, or where the address turns them off", () => {

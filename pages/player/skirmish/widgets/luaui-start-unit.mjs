@@ -1,5 +1,5 @@
 // Tells the game which commander the player starts with, as BAR's faction picker does. For a game
-// from a snapshot that has another side baked in (snapshot/side.mjs).
+// from a snapshot that has another side baked in (snapshot/baked-setup.mjs).
 
 export const START_UNIT_FILE = "web_start_unit.lua";
 export const START_UNIT_PATH = `LuaUI/Widgets/${START_UNIT_FILE}`;

@@ -11,10 +11,11 @@
 //   ahead.whole()             whether all of a usable one is there now
 
 // found: {snapshot: {memory, state} or null, refused: there was one, but it was not usable, inputs:
-// the files of a start from it}.
+// the files of a start from it, lost: why the game loads though the host has snapshots}.
 export const NOTHING_FOUND = { snapshot: null, refused: false };
-// One still on its way as the start loads after all. lost: "too-far" or "gave-up".
-const lostTo = (lost) => ({ ...NOTHING_FOUND, lost });
+// lost: "too-far" or "gave-up" for one still on its way as the start loads after all, "none-fits" where
+// the host has them of other games only.
+export const lostTo = (lost) => ({ ...NOTHING_FOUND, lost });
 
 // A load downloads some 6 MB less, but keeps a slow computer busy for 20 s more: up to this rest, from
 // about 3 Mbit/s on, the snapshot is there first.

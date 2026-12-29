@@ -58,8 +58,8 @@ async function typicalContent(dir) {
 // A phone that is asked has none stored yet: it fetches one only after its yes.
 async function snapshotBytes(manifest, content) {
   if (!content || !mayHaveSnapshot(content) || heldInMemory()) return 0;
-  const found = await findSnapshotOf({ ...manifest, arch: content.arch }, content);
-  return found?.bytes ?? 0;
+  const { snapshot } = await findSnapshotOf({ ...manifest, arch: content.arch }, content);
+  return snapshot?.bytes ?? 0;
 }
 
 async function lackOf(manifestUrl, content) {

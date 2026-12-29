@@ -84,6 +84,7 @@ test("the barui mode has the data source, the bridge's files, the admission list
       "LuaUI/barweb/rest.lua",
       "LuaUI/barweb/commands.lua",
       "LuaUI/barweb/fixes.lua",
+      "LuaUI/barweb/own-name.lua",
       "LuaUI/barweb/admitted.lua",
       "LuaUI/barweb/options.lua",
     ],

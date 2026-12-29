@@ -71,6 +71,14 @@ test("the bridge's options name the widgets whose mouse is the page's", () => {
   assert.match(options, /pageMouse = \{ "cmd_customformations2.lua" \}/);
 });
 
+test("a player's own name reaches the bridge in a game that knows another", () => {
+  const optionsOf = (ownName) =>
+    barUiFiles({ ownName }).find((f) => f.path.endsWith("options.lua")).text;
+  const own = { name: 'An"n', baked: "Player" };
+  assert.match(optionsOf(own), /ownName = \{ name = "An\\"n", baked = "Player" \}/);
+  assert.doesNotMatch(optionsOf(null), /ownName/);
+});
+
 test("a panel that reads the order list for widgets the skirmish lacks names them", () => {
   const panels = [
     { file: "gui_a.lua", budget: { ms: 1, bytes: 2 }, assumes: ["Pregame UI", "X Y"] },

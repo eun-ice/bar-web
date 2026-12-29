@@ -7,8 +7,8 @@ import * as engineFs from "../replay/engine-fs.mjs";
 import { poolThreads, workerSettings } from "../replay/workers.mjs";
 import { startScriptOf } from "../skirmish/setup.mjs";
 import { networkClientSettings } from "../spectate/worker/network-client.mjs";
-import { describeRun, snapshotFor } from "./find.mjs";
-import { bakedSetup } from "./side.mjs";
+import { bakedSetup } from "./baked-setup.mjs";
+import { describeRun, NONE, snapshotFor } from "./find.mjs";
 
 // Only a game on the first map has one (data/pinned-map.mjs).
 export const mayHaveSnapshot = ({ setup, source, snapshots, hostRoom }) =>
@@ -44,10 +44,10 @@ export function describeSetup(manifest, request) {
   });
 }
 
-// {url, bytes, description} (find.mjs), or null.
+// {snapshot, others} (find.mjs).
 export async function findSnapshotOf(manifest, request, fetchFn = fetch) {
   const { setup, source, snapshots, takeSnapshot: taking, hostRoom: hosting } = request;
-  if (!setup || snapshots === false || taking || hosting || source.kind !== "http") return null;
+  if (!setup || snapshots === false || taking || hosting || source.kind !== "http") return NONE;
   const contentBase = new URL(source.base, globalThis.location?.href).href;
   const threads = poolThreads(settingsOf(manifest, request));
   return snapshotFor(await describeSetup(manifest, request), { contentBase, threads }, fetchFn);

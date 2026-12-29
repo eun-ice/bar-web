@@ -32,13 +32,14 @@ const firstAt = (phases, names) => {
 };
 
 // How a game started from a snapshot, by the phase that tells it: "used", or where the load took its
-// place "refused" (not usable), "gave_up" (waited for in vain) or "too_far" (its rest took too long to be
-// waited for).
+// place "refused" (not usable), "gave_up" (waited for in vain), "too_far" (its rest took too long to be
+// waited for) or "none_fits" (the host has some, but of other games).
 const SNAPSHOT_USES = {
   "snapshot-read": "used",
   "snapshot-refused": "refused",
   "snapshot-gave-up": "gave_up",
   "snapshot-too-far": "too_far",
+  "snapshot-none-fits": "none_fits",
 };
 
 // undefined where there was none.
