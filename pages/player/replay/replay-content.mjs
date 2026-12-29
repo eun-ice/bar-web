@@ -24,6 +24,8 @@ import {
 } from "../data/rapid.mjs";
 import { mapArchive } from "../data/replay-info.mjs";
 import { packageCache } from "./archive-cache.mjs";
+import { firstModels } from "./first-models.mjs";
+import { previewEntries } from "./game-previews.mjs";
 import { expectedBytes } from "./opfs-cache.mjs";
 import { fetchPlan, MODINFO } from "./prefetch.mjs";
 import { ALL_AHEAD, afterResume, packGroupsFor, planWithPacks } from "./start-packs.mjs";
@@ -254,8 +256,19 @@ async function sizeOf(source, plan, map) {
   return { bytes: missing?.bytes, map: asked ?? map };
 }
 
+// The entries of what the game shows first (first-models.mjs), not to wait like the rest of what comes
+// beside the engine.
+export function shownFirst(setup, sdpFiles) {
+  const names = firstModels(setup);
+  const wanted = new Set(names);
+  const files = sdpFiles.filter(({ name }) => wanted.has(name.toLowerCase()));
+  const models = poolEntries(files).map((entry) => [entry.name.toLowerCase(), entry]);
+  const entries = new Map([...models, ...previewEntries(sdpFiles)]);
+  return names.flatMap((name) => entries.get(name) ?? []).map((e) => ({ ...e, priority: "auto" }));
+}
+
 // What a game that goes on from a snapshot has of its content when it starts: the files stored on
-// this device. `lazyMap`: the map, where it is not stored yet.
+// this device. `lazyMap`: the map, where it is not stored yet. What is shown first comes before it.
 export async function resumedContent(source, setup) {
   const stored = await source.stored();
   const { game, packageEntries, ...started } = await gamePlan(source, setup, true);
@@ -270,7 +283,9 @@ export async function resumedContent(source, setup) {
     game: { package: game.md5, files: game.sdpFiles.length, poolFiles: plan.ahead.length },
     sdpFiles: game.sdpFiles,
     packageEntries,
-    background: mapIsStored ? plan.background : [map, ...plan.background],
+    background: mapIsStored
+      ? plan.background
+      : [...shownFirst(setup, game.sdpFiles), map, ...plan.background],
     later: plan.later ?? [],
     copies: copyEntries(game.sdpFiles, plan.smaller),
   };
@@ -328,8 +343,10 @@ async function plannedContent(source, setup, plan, { lazy, onPlan, packsBeside }
   const { game, packageEntries, later = [] } = plan;
   const map = await plannedMap(source, setup.map, lazy);
   const { bundles, wanted, first } = waitedFor(plan, packsBeside && map.known !== null);
-  const { bytes, map: sizedMap } = await sizeOf(source, plan, map.entry);
-  const background = map.later ? [sizedMap, ...plan.background] : plan.background;
+  const shown = map.later ? shownFirst(setup, game.sdpFiles) : [];
+  const beside = { ...plan, background: [...shown, ...plan.background] };
+  const { bytes, map: sizedMap } = await sizeOf(source, beside, map.entry);
+  const background = map.later ? [...shown, sizedMap, ...plan.background] : plan.background;
   await onPlan?.(
     loadPlan({
       lazy,

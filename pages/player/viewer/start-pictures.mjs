@@ -9,18 +9,9 @@ import { DECAL_ATLAS, DECAL_NORMALS, PLATE_ATLAS } from "../../../renderer/ts/sc
 import { poolContent } from "../data/gzip.mjs";
 import { previewEntries, previewName } from "../replay/game-previews.mjs";
 import { poolEntries } from "../replay/replay-content.mjs";
+import { prefixesOf, prefixOf, texturesOf } from "../replay/sides.mjs";
 
 const GROUND = [DECAL_ATLAS, DECAL_NORMALS, PLATE_ATLAS];
-
-// What the names of a side's files begin with.
-const PREFIXES = { Armada: "arm", Cortex: "cor", Legion: "leg" };
-
-const prefixesOf = ({ faction, ais = [], friends = [] }) =>
-  [...new Set([faction, ...[...ais, ...friends].map((player) => player.faction)])]
-    .map((side) => PREFIXES[side])
-    .filter(Boolean);
-
-const texturesOf = (prefix) => ["color", "other"].map((k) => `unittextures/${prefix}_${k}.dds`);
 
 // The units that a unit's definition, a Lua file of the game, names as what it builds.
 export function buildOptions(lua) {
@@ -40,7 +31,7 @@ async function commandersOptions(source, sdpFiles, prefix) {
 export async function startPictures(source, setup, { sdpFiles, copies }) {
   const prefixes = prefixesOf(setup);
   const textures = prefixes.flatMap(texturesOf);
-  const units = await commandersOptions(source, sdpFiles, PREFIXES[setup.faction]);
+  const units = await commandersOptions(source, sdpFiles, prefixOf(setup.faction));
   const names = new Set([...GROUND, ...textures, ...units.map((u) => `unitpics/${u}.dds`)]);
   const files = sdpFiles.filter(({ name }) => names.has(name.toLowerCase()));
   const previews = previewEntries(sdpFiles);
