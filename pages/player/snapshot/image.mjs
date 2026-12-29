@@ -101,6 +101,7 @@ class Filler {
   #reader;
   #chunk = new Uint8Array(0);
   hash = null; // a RunningHash that hears what is filled from now on
+  onFilled = () => {}; // hears how many bytes were filled
 
   constructor(stream) {
     this.#reader = stream.getReader();
@@ -114,6 +115,7 @@ class Filler {
       target.set(part, filled);
       await this.hash?.add(part);
       filled += part.length;
+      this.onFilled(part.length);
       this.#chunk = this.#chunk.subarray(part.length);
     }
     return target;
@@ -151,23 +153,41 @@ async function fillRecords(filler, target, width) {
 
 const pageCount = (runs) => runs.reduce((sum, [, count]) => sum + count, 0);
 
-async function fillGroup(filler, memory, { width, runs }, onPages) {
+async function fillGroup(filler, memory, { width, runs }) {
   for (const run of width === 1 ? runs : slicesOf(runs)) {
     const target = pagesOf(memory, run);
     await (width === 1 ? filler.fill(target) : fillRecords(filler, target, width));
-    onPages(run[1]);
   }
+}
+
+const sizeOf = (list) => list.reduce((sum, { size }) => sum + size, 0);
+
+// Hears of an image's bytes and tells onRead(share) how much of its download has come, from 0 to 1. The
+// files and pieces are a fortieth of the image but a quarter of the download, as they hardly compress:
+// they count by their size, the memory's pages after them by what is left of `downloadBytes`.
+function readShare({ files, pieces, groups }, downloadBytes, onRead) {
+  const contents = sizeOf(files) + sizeOf(pieces);
+  const pages = PAGE_BYTES * pageCount(groups.flatMap(({ runs }) => runs));
+  const whole = Math.max(contents, downloadBytes);
+  let read = 0;
+  return (bytes) => {
+    read += bytes;
+    const ofContents = Math.min(read, contents);
+    const ofPages = (read - ofContents) / pages;
+    onRead((ofContents + ofPages * (whole - contents)) / whole);
+  };
 }
 
 // Reads an image from a stream of bytes. `makeMemory(head)` gives the memory's bytes, all zero,
 // once the head is there. Answers the head with the contents of the files and pieces.
 // An image whose bytes are not the ones it was made with is refused at its end.
-// onRead(share) hears how much of the memory has come, from 0 to 1.
-export async function readImage(stream, makeMemory, onRead = () => {}) {
+// onRead(share) hears how much of the download of `downloadBytes` has come, from 0 to 1.
+export async function readImage(stream, makeMemory, { onRead = () => {}, downloadBytes = 1 } = {}) {
   const filler = new Filler(stream);
   const { hash, ...head } = await readHead(filler);
   const memory = makeMemory(head);
   filler.hash = new RunningHash();
+  filler.onFilled = readShare(head, downloadBytes, onRead);
   const contents = async (list) => {
     const filled = [];
     for (const { size, ...rest } of list)
@@ -176,13 +196,7 @@ export async function readImage(stream, makeMemory, onRead = () => {}) {
   };
   const files = await contents(head.files);
   const pieces = await contents(head.pieces);
-  const pages = pageCount(head.groups.flatMap(({ runs }) => runs));
-  let read = 0;
-  const onPages = (count) => {
-    read += count;
-    onRead(read / pages);
-  };
-  for (const group of head.groups) await fillGroup(filler, memory, group, onPages);
+  for (const group of head.groups) await fillGroup(filler, memory, group);
   if ((await filler.hash.result()) !== hash) throw new Error(DAMAGED);
   return { ...head, files, pieces };
 }

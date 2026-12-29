@@ -74,15 +74,37 @@ test("an image gives back the files and the rest of the head", async () => {
   assert.deepEqual(image.streams, [{ fd: 3 }]);
 });
 
-test("it is told how much of the memory has come", async () => {
-  const parts = await imageParts(copyMemory(memoryWith(40, [0, 1, 20, 21])), {});
+// What onRead hears as the image comes in, cut into equal chunks.
+async function sharesOf(state, { downloadBytes, chunkBytes }) {
+  const image = new Blob(await imageParts(copyMemory(memoryWith(40, [0, 1, 20, 21])), state));
+  const chunks = new TransformStream({
+    async transform(chunk, out) {
+      for (let at = 0; at < chunk.length; at += chunkBytes)
+        out.enqueue(chunk.subarray(at, at + chunkBytes));
+    },
+  });
   const shares = [];
-  await readImage(
-    streamOf(parts),
-    () => new Uint8Array(40 * PAGE_BYTES),
-    (share) => shares.push(share),
+  const onRead = (share) => shares.push(share);
+  const makeMemory = () => new Uint8Array(40 * PAGE_BYTES);
+  await readImage(image.stream().pipeThrough(chunks), makeMemory, { onRead, downloadBytes });
+  return shares;
+}
+
+test("it is told how much has come, while it comes", async () => {
+  const shares = await sharesOf({}, { downloadBytes: 1000, chunkBytes: PAGE_BYTES / 4 });
+  assert.ok(shares.length >= 16);
+  assert.deepEqual(
+    shares,
+    shares.toSorted((a, b) => a - b),
   );
-  assert.deepEqual(shares, [0.5, 1]);
+  assert.equal(shares.at(-1), 1);
+});
+
+test("the files count by their size in the download, which they hardly shrink in", async () => {
+  const files = [{ path: "/write/a", bytes: new Uint8Array(20) }];
+  const shares = await sharesOf({ files }, { downloadBytes: 80, chunkBytes: 2 * PAGE_BYTES });
+  assert.equal(shares[0], 0.25);
+  assert.equal(shares.at(-1), 1);
 });
 
 test("an image that ends too early is refused", async () => {

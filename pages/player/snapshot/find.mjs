@@ -5,7 +5,7 @@ import { describeGame, sameGame } from "./description.mjs";
 import { findSnapshot, indexUrl, readIndex } from "./index-file.mjs";
 import { fetchSnapshot } from "./resume.mjs";
 
-// {url, description} of the snapshot to start from, or null.
+// {url, bytes, description} of the snapshot to start from, or null. bytes: of its download.
 export async function snapshotFor(description, { contentBase, threads }, fetchFn = fetch) {
   const { package: enginePackage } = description.engine;
   if (!enginePackage) return null;
@@ -14,6 +14,7 @@ export async function snapshotFor(description, { contentBase, threads }, fetchFn
   if (!found) return null;
   return {
     url: new URL(found.file, new URL(index, globalThis.location?.href)).href,
+    bytes: found.bytes,
     description,
   };
 }
@@ -24,18 +25,19 @@ export const describeRun = ({ enginePackage, arch, ...inputs }) =>
   describeGame({ engine: { package: enginePackage ?? null, arch }, ...inputs });
 
 // The image names what it was made from too, so a wrong index starts no wrong game.
-// options: `phone`, and fetchSnapshot's.
+// options: `phone`, onRead(came, all) with the bytes of its download, and fetchSnapshot's.
 export async function bringSnapshot(
-  { url, description },
+  { url, bytes, description },
   onFailure,
-  { phone = false, ...options } = {},
+  { phone = false, onRead = () => {}, ...options } = {},
 ) {
   const accept = (head) => {
     if (!sameGame(head.description, description)) throw new Error("it was made from another game");
   };
   try {
     const device = { arch: description.engine.arch, phone };
-    return await fetchSnapshot(url, device, { ...options, accept });
+    const reading = { onRead: (share) => onRead(share * bytes, bytes), downloadBytes: bytes };
+    return await fetchSnapshot(url, device, { ...options, ...reading, accept });
   } catch (error) {
     onFailure(error);
     return null;
