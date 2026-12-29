@@ -17,6 +17,9 @@
 #        scripts/browser-test.sh --make-early-maps [options] SITE [MAP...]
 #                                             make the maps a skirmish shows while it loads, into
 #                                             SITE/content/early-maps (tests/browser/src/make-early-maps.ts)
+#        scripts/browser-test.sh --compare-starts [options] ADDRESS
+#                                             compare a skirmish from a snapshot with loaded ones, by
+#                                             their pictures (tests/browser/src/compare-starts.ts)
 #
 # BAR_WEB_HOST_CDP   host Chrome's DevTools address, required for host runs: http://<host IP>:9222
 #                    (an IP: Chrome rejects a Host header that is a name); --cdp <url> overrides it
@@ -108,6 +111,10 @@ main() {
     shift
     ensure_headless_chromium
     exec node "$HELPER/src/make-early-maps.ts" "$@"
+  elif [[ ${1:-} == --compare-starts ]]; then
+    shift
+    ensure_headless_chromium
+    exec node "$HELPER/src/compare-starts.ts" "$@"
   elif [[ ${1:-} == --phone ]]; then
     shift
     [[ " $* " == *" --host "* ]] || ensure_headless_chromium

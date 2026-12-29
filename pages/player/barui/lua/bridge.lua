@@ -260,8 +260,9 @@ local function stirBefore(method)
 end
 
 -- Page diagnostics, the soundless engine's sound load warnings, the times the headless engine prints
--- when a game ends, BAR's settings asking for widgets that are not admitted and what they make of the
--- machine, which the headless engine knows nothing of, stay out of BAR's chat panel.
+-- when a game ends, BAR's settings asking for widgets that are not admitted, what they make of the
+-- machine, which the headless engine knows nothing of, and other notes for developers stay out of
+-- BAR's chat panel.
 -- See player/replay/engine-log-filter.mjs.
 local PAGE_LINES = {
 	"^%[RenderInterface%]",
@@ -270,6 +271,8 @@ local PAGE_LINES = {
 	"^%[net%-player%]",
 	'^%[LoadSoundFile%] could not load sound ".-" from {Unit,Weapon}Def',
 	"^potato .* detected$",
+	"^UpdateWidgetCallIn: bad name: ",
+	"^GameID: ",
 	"^%a+Widget%(%), could not find widget: ",
 	"^ *Part| *Total Time|Time of the last 0%.5s$",
 	"^ *%a.* +%d+%.%d+ms +%d+%.%d+%%$",
