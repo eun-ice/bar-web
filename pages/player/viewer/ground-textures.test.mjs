@@ -139,3 +139,24 @@ test("the files' bytes are let go once the ground is set", async () => {
   await load({ ...ground, read: async () => file }, { bc: true, specular: true });
   assert.deepEqual([setWith, file.length], [[dxt5(8).length], 0]);
 });
+
+// The files still held when the ground is set, of a ground with blend normals and a specular texture.
+async function heldAtTheEnd({ bc }) {
+  const ground = groundWithSpecular("maps/specular.dds");
+  const record = { ...ground.viewer.groundRecord(), blendNormalsTex: "maps/normals.dds" };
+  ground.viewer.groundRecord = () => record;
+  const files = [];
+  const held = [];
+  ground.viewer.setGround = () => held.push(...files.map((file) => file.length > 0));
+  const read = async () => files[files.push(dxt5(8)) - 1];
+  await load({ ...ground, read }, { bc, specular: true });
+  return held;
+}
+
+test("a file unpacked into a texture of its own is let go at the next step", async () => {
+  assert.deepEqual(await heldAtTheEnd({ bc: false }), [false, true]);
+});
+
+test("a file whose bytes are the texture stays until the ground is set", async () => {
+  assert.deepEqual(await heldAtTheEnd({ bc: true }), [true, true]);
+});
