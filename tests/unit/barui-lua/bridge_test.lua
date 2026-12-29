@@ -143,7 +143,7 @@ local function pageReads()
 end
 
 h.test("the 2D subset is complete and this LuaUI stays headless to BAR's handler", function()
-	h.eq(#echoed, 0, "reports")
+	h.eq(table.concat(echoed, "|"), "[bar-web] the interface has loaded", "reports")
 	h.eq(Platform.isHeadless, true)
 end)
 
@@ -222,6 +222,12 @@ h.test("a key press first hands LuaUI the lines sent before it: a key's text kee
 	KeyPress(13)
 	input = {}
 	h.eq(table.concat(heard, ", "), "TextInput h, KeyPress 105, TextInput i, KeyPress 13")
+end)
+
+h.test("what was printed while the interface loaded stays out of BAR's console", function()
+	AddConsoleLine("[f=-000001] a note for developers", 3)
+	AddConsoleLine("[f=-000001] " .. echoed[1], 3)
+	h.eq(#consoled, 0)
 end)
 
 h.test("the engine's lines for the page stay out of BAR's console", function()
