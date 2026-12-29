@@ -24,6 +24,8 @@ export const FILE_RULES: Record<string, FileRule> = {
   ".jpg": { type: "image/jpeg", compressible: false, cache: "hashed" }, // the link preview's card
   // the UI bridge's files: as text/x-lua the host would leave them uncompressed
   ".lua": { type: "text/plain; charset=utf-8", compressible: true, cache: "hashed" },
+  // the engine's small files end to end: plain text too, only so that the host compresses them
+  ".pack": { type: "text/plain", compressible: true, cache: "hashed" },
   ".json": { type: "application/json", compressible: true, cache: "revalidated" },
   ".webmanifest": { type: "application/manifest+json", compressible: true, cache: "revalidated" },
   ".txt": { type: "text/plain; charset=utf-8", compressible: true, cache: "revalidated" },

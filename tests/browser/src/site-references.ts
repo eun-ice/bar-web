@@ -91,7 +91,8 @@ export function referencesOf(path: string, text: string): string[][] {
   }
   if (path.endsWith(".css")) return matches(text, CSS_URL).map((ref) => [at(ref)]);
   if (path === "site.json") return siteJsonReferences(JSON.parse(text));
-  if (/^engine\/[^/]+\/manifest\.json$/.test(path)) return [[at(JSON.parse(text).engine)]];
+  if (/^engine\/[^/]+\/manifest\.json$/.test(path))
+    return engineReferences(JSON.parse(text)).map((ref) => [at(ref)]);
   if (path.endsWith(".webmanifest"))
     return (JSON.parse(text).icons ?? []).map((icon: { src: string }) => [at(icon.src)]);
   if (!/\.m?js$/.test(path)) return [];
@@ -102,6 +103,10 @@ export function referencesOf(path: string, text: string): string[][] {
     ...named.map((ref) => [at(ref), ...ENTRY_POINTS.map((page) => at(ref, page))]),
   ];
 }
+
+// What a site's engine manifest names on the site: the script and the pack of the engine's files.
+const engineReferences = ({ engine, pack }: { engine: string; pack?: { url: string } }) =>
+  pack ? [engine, pack.url] : [engine];
 
 // What a site.json names: each engine's manifest and the site's pages (by their address).
 function siteJsonReferences(site: {

@@ -3,7 +3,9 @@
 // manifest names everything else at the data host.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { checkedAddress, type SiteEngine as SiteJsonEngine } from "../shared/site-config.mjs";
+import { type EnginePack, engineFiles, type KnownFiles } from "./engine-files.ts";
 import {
   ENGINE_SCRIPT,
   type EngineManifest,
@@ -26,6 +28,7 @@ export interface FetchedEngine {
   manifest: EngineManifest;
   script: Uint8Array;
   script32?: Uint8Array; // the 32-bit build's script, if any
+  files?: Uint8Array; // its small files end to end (fetchEngineFiles)
 }
 
 export const WASM32_SCRIPT = `${WASM32_DIR}/${ENGINE_SCRIPT}`;
@@ -44,7 +47,7 @@ const programOf = (stored: EngineManifest, path: string, storedUrl: string) => (
 
 // The stored manifest with the script on the site and every other address at the data host.
 // The file list is left out because only uploads need it.
-export function siteEngineManifest(stored: EngineManifest, storedUrl: string) {
+export function siteEngineManifest(stored: EngineManifest, storedUrl: string, pack?: EnginePack) {
   const { files: _files, ...rest } = stored;
   const mounts = Object.fromEntries(
     Object.entries(stored.mounts).map(([mount, list]) => [
@@ -62,6 +65,7 @@ export function siteEngineManifest(stored: EngineManifest, storedUrl: string) {
     ...wasm32,
     widget: at(stored.widget, storedUrl),
     mounts,
+    ...(pack ? { pack } : {}),
   };
 }
 
@@ -75,11 +79,36 @@ function checkedScript(
   return script;
 }
 
-async function fetched(url: string, fetchFn: typeof fetch): Promise<Uint8Array> {
+// The pauses before a failed request is made again.
+const PAUSES_MS = [500, 1500, 4500];
+
+class Missing extends Error {}
+
+async function fetchedOnce(url: string, fetchFn: typeof fetch): Promise<Uint8Array> {
   // Brotli accepted, as a browser does (a data host's edge caches what the first request got).
   const response = await fetchFn(url, { headers: { "accept-encoding": "br" } });
-  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+  const text = `${url}: HTTP ${response.status}`;
+  if (response.status >= 400 && response.status < 500 && response.status !== 429)
+    throw new Missing(text);
+  if (!response.ok) throw new Error(text);
   return new Uint8Array(await response.arrayBuffer());
+}
+
+// Asks again after a lost connection or a server's error, not for a file that is not there.
+export async function fetched(
+  url: string,
+  fetchFn: typeof fetch,
+  pausesMs = PAUSES_MS,
+): Promise<Uint8Array> {
+  for (const pause of pausesMs) {
+    try {
+      return await fetchedOnce(url, fetchFn);
+    } catch (error) {
+      if (error instanceof Missing) throw error;
+      await sleep(pause);
+    }
+  }
+  return fetchedOnce(url, fetchFn);
 }
 
 // The build's folder must be named by the package's id (a content hash), so that everything a
@@ -98,6 +127,14 @@ export async function fetchEngine(build: string, fetchFn = fetch): Promise<Fetch
   const script32 = checkedScript(manifest, await fetched(at(path, base), fetchFn), path);
   return { manifest, script, script32 };
 }
+
+// The files of the package at `build` end to end (engine-files.ts).
+export const fetchEngineFiles = (
+  build: string,
+  manifest: EngineManifest,
+  known?: KnownFiles,
+  fetchFn = fetch,
+) => engineFiles(manifest, (path) => fetched(at(path, build), fetchFn), known);
 
 // The folder carries the policy's hash: a browser keeps a hashed script with the headers it came
 // with, so a changed policy for the engine's workers needs a new address (as in site-bundle.ts).
@@ -123,8 +160,9 @@ export function writeEngineManifest(
   manifest: string,
   stored: EngineManifest,
   build: string,
+  pack?: EnginePack,
 ): WrittenEngine {
-  const site = siteEngineManifest(stored, new URL(MANIFEST, build).href);
+  const site = siteEngineManifest(stored, new URL(MANIFEST, build).href, pack);
   writeFileSync(join(out, manifest.slice(1)), `${JSON.stringify(site)}\n`);
   return { build, manifest };
 }

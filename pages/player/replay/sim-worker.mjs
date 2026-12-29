@@ -57,6 +57,7 @@ import { ARCHIVE_MTIME } from "./archive-cache.mjs";
 import { backgroundMode, backgroundPlan } from "./background-plan.mjs";
 import { createBlockCache } from "./block-cache.mjs";
 import { createContentAhead } from "./content-ahead.mjs";
+import { syncEngineFiles } from "./engine-files.mjs";
 import * as engineFs from "./engine-fs.mjs";
 import { EngineLogFilter } from "./engine-log-filter.mjs";
 import { engineMemory } from "./engine-memory.mjs";
@@ -73,14 +74,7 @@ import { luaUIReplacement } from "./luaui-mode.mjs";
 import { withLuaUIStub } from "./luaui-stub.mjs";
 import { downloadBytes, downloadText } from "./memory-store.mjs";
 import { archManifest, byMount, cacheEntries, resolvedManifest } from "./mounts.mjs";
-import {
-  expectedBytes,
-  openCache,
-  openCached,
-  openContent,
-  openStore,
-  syncFiles,
-} from "./opfs-cache.mjs";
+import { expectedBytes, openCache, openContent, openStore } from "./opfs-cache.mjs";
 import { createOutbox } from "./outbox.mjs";
 import { packPlace } from "./pack-store.mjs";
 import { isFetched, isTexture } from "./prefetch.mjs";
@@ -181,10 +175,14 @@ async function requireSplatFix(arch) {
 }
 
 // `onPlanned(stats)` hears what is missing before the first of it comes.
-async function prepareFiles(dir, mounts, { onPhase = phase, onPlanned = () => {} } = {}) {
-  const entries = cacheEntries(mounts);
+async function prepareFiles(
+  dir,
+  manifest,
+  { wanted = () => true, onPhase = phase, onPlanned = () => {} } = {},
+) {
+  const entries = cacheEntries(manifest.mounts).filter(wanted);
   const report = progressReports(outbox.post, { total: entries.length });
-  const download = await syncFiles(dir, entries, {
+  const { download, openFiles, inPack } = await syncEngineFiles(dir, manifest, entries, {
     line,
     onProgress: (stats) => {
       report(stats);
@@ -195,28 +193,21 @@ async function prepareFiles(dir, mounts, { onPhase = phase, onPlanned = () => {}
   });
   onPhase("mount");
   const started = performance.now();
-  const files = byMount(entries, await openCached(dir, entries));
-  return { download, mounts: files, openSeconds: (performance.now() - started) / 1000 };
+  const files = byMount(entries, await openFiles());
+  return { download, mounts: files, inPack, openSeconds: (performance.now() - started) / 1000 };
 }
 
 // The engine's own files for a game that goes on from a snapshot: it has read the large ones and
-// the textures, so each of these is fetched only when it is read again, by the blocking
-// `helper.call`, which is set once there is a helper.
-async function prepareResumed(dir, mounts) {
+// the textures, so without the pack each of these is fetched only when it is read again, by the
+// blocking `helper.call`, which is set once there is a helper.
+async function prepareResumed(dir, manifest) {
   const helper = { call: null };
   const isLazy = (file) => file.size > LAZY_BYTES || isTexture(file.path);
-  const only = (wanted) =>
-    Object.fromEntries(Object.entries(mounts).map(([mount, all]) => [mount, all.filter(wanted)]));
-  const files = await prepareFiles(
-    dir,
-    only((file) => !isLazy(file)),
-  );
-  const entries = cacheEntries(only(isLazy));
-  const lazy = byMount(
-    entries,
-    entries.map((entry) => lazyFile(entry.size, [], () => new Blob([helper.call(entry)]))),
-  );
-  const all = Object.keys(mounts).map((mount) => [
+  const files = await prepareFiles(dir, manifest, { wanted: (entry) => !isLazy(entry) });
+  const entries = cacheEntries(manifest.mounts).filter(isLazy);
+  const whenRead = (entry) => lazyFile(entry.size, [], () => new Blob([helper.call(entry)]));
+  const lazy = byMount(entries, entries.map(files.inPack ?? whenRead));
+  const all = Object.keys(manifest.mounts).map((mount) => [
     mount,
     [...(files.mounts[mount] ?? []), ...(lazy[mount] ?? [])],
   ]);
@@ -229,7 +220,7 @@ async function manifestInputs(manifest) {
   const dir = await openCache(CACHE_NAME);
   const [expected, files] = await Promise.all([
     fetchJson(manifest.expected),
-    prepareFiles(dir, manifest.mounts),
+    prepareFiles(dir, manifest),
   ]);
   const inputs = { expected, files, demoFile: manifest.demoFile };
   const content = files.mounts[CONTENT_MOUNT] ?? [];
@@ -290,7 +281,7 @@ async function resumedInputs(manifest, request, signal) {
   const { base } = request.source;
   const cacheDir = await openCache(CACHE_NAME);
   const contentDir = await openContent(cacheDir);
-  const files = await prepareResumed(cacheDir, manifest.mounts);
+  const files = await prepareResumed(cacheDir, manifest);
   phase("content", outbox.of(signal));
   const source = await openSource(request.source, contentDir, signal);
   const content = await resumedContent(source, request.setup);
@@ -370,7 +361,7 @@ function startEngineFiles(manifest) {
     planned = ({ plannedFiles }) => resolve(plannedFiles);
   });
   const files = openCache(CACHE_NAME).then((dir) =>
-    prepareFiles(dir, manifest.mounts, { onPhase: () => {}, onPlanned: planned }),
+    prepareFiles(dir, manifest, { onPhase: () => {}, onPlanned: planned }),
   );
   files.catch(() => planned({ plannedFiles: 0 })); // told where it is waited for
   const programBytes = missing.then((n) => (n > 0 ? asked : 0));

@@ -8,6 +8,8 @@ test("text is compressible, images and precompressed files are not", () => {
   assert.ok(compressible("build/spring-headless.wasm"));
   assert.ok(!compressible("thumb.png"));
   assert.ok(!compressible("pool/aa/b.gz"));
+  assert.ok(compressible("site/code/engine/files-ABCDEFGH.pack"));
+  assert.ok(!compressible("content/bundles/abc.pack"));
 });
 
 test("pages and the index are asked again, the rest kept an hour", () => {

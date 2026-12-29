@@ -18,6 +18,14 @@ export const PACK_BYTES = 8 * 2 ** 20;
 const places = new WeakMap(); // member File -> {id, pack, offset}
 export const packPlace = (file) => places.get(file) ?? null;
 
+// The member at {offset, length} of the stored pack `pack`, a File, as a File of its own.
+export function memberFile(pack, id, { offset, length }, name) {
+  const bytes = pack.slice(offset, offset + length);
+  const file = new File([bytes], name, { lastModified: pack.lastModified });
+  places.set(file, { id, pack, offset });
+  return file;
+}
+
 export const packable = (entry) => entry.md5 !== undefined && entry.path.startsWith("pool/");
 
 // The index of `members` ({path, md5, bytes}) laid end to end, and the pack's size.
@@ -100,11 +108,7 @@ export function createPackIndex(dir) {
         loading.catch(() => files.delete(member.id));
         files.set(member.id, loading);
       }
-      const pack = await files.get(member.id);
-      const bytes = pack.slice(member.offset, member.offset + member.length);
-      const file = new File([bytes], name, { lastModified: pack.lastModified });
-      places.set(file, { id: member.id, pack, offset: member.offset });
-      return file;
+      return memberFile(await files.get(member.id), member.id, member, name);
     },
     paths: () => new Set([...byMd5.values()].map((m) => m.path)),
   };

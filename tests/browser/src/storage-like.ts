@@ -21,6 +21,8 @@ const COMPRESSIBLE = new Set([
   ".webmanifest",
   ".wasm",
 ]);
+// Served as plain text, so the host compresses it; the data host's bundles have the same ending.
+const ENGINE_FILES = /\/code\/engine\/[^/]+\.pack$/;
 const KEPT_FOR = "public, max-age=3600";
 const NO_CACHE = "no-cache";
 const KEPT_FOR_GOOD = "public, max-age=31536000, immutable";
@@ -30,7 +32,7 @@ const LIST_HEAD = /\/replays\/(engine-)?list\.json$/;
 const LIST_PAGE = /\/replays\/pages\/[^/]+\.json$/;
 
 export function compressible(path: string): boolean {
-  return COMPRESSIBLE.has(extname(path).toLowerCase());
+  return COMPRESSIBLE.has(extname(path).toLowerCase()) || ENGINE_FILES.test(path);
 }
 
 // Cache-Control for a file that is not precompressed (those stay immutable):

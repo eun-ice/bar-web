@@ -39,6 +39,7 @@ export async function problemWith(file, entry, written, { full = false } = {}) {
   if (entry.size !== undefined && file.size !== entry.size)
     return `got ${file.size} bytes, expected ${entry.size}`;
   if (file.size === 0) return "the file is empty";
+  if (entry.sha256 !== undefined) return bundleProblem(await file.arrayBuffer(), entry.sha256);
   if (entry.md5 === undefined) return null;
   const trailer = await trailerProblem(file, entry);
   if (trailer || !full) return trailer;
@@ -49,7 +50,7 @@ export async function problemWith(file, entry, written, { full = false } = {}) {
 const hex = (buffer) =>
   [...new Uint8Array(buffer)].map((b) => b.toString(16).padStart(2, "0")).join("");
 
-// What is wrong with a downloaded bundle (data/bundles.mjs, named by its SHA-256), or null.
+// What is wrong with a download named by its SHA-256 (a bundle of data/bundles.mjs), or null.
 export async function bundleProblem(bytes, sha256) {
   const actual = hex(await crypto.subtle.digest("SHA-256", bytes));
   return actual === sha256 ? null : `content hash ${actual}, expected ${sha256}`;

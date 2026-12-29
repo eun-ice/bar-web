@@ -31,6 +31,12 @@ export function resolvedManifest(manifest, manifestUrl, { here, origins }) {
   const addresses = ["widget", "expected"]
     .filter((key) => manifest[key])
     .map((key) => [key, whole(manifest[key], key, { origins })]);
+  if (manifest.pack) {
+    const url = whole(manifest.pack.url, "the pack of the engine's files", {
+      origins: ownOrigin(here),
+    });
+    addresses.push(["pack", { ...manifest.pack, url }]);
+  }
   if (manifest.wasm32) addresses.push(["wasm32", engine(manifest.wasm32, "wasm32's ")]);
   return { ...engine(manifest, ""), mounts, ...Object.fromEntries(addresses) };
 }

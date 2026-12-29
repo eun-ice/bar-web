@@ -8,6 +8,7 @@ import {
   engineFolder,
   type FetchedEngine,
   fetchEngine,
+  fetched,
   siteEngineManifest,
   WASM32_SCRIPT,
   writeEngineManifest,
@@ -145,4 +146,40 @@ test("the 32-bit build's script is on the site beside the engine's, its wasm at 
 
 test("the 32-bit build's script must be the one the manifest names", async () => {
   await assert.rejects(fetchEngine(BUILD32, storage32(Buffer.from("other"))), /not the one/);
+});
+
+test("the site's manifest names the pack of the engine's files where the build made it", () => {
+  const pack = { url: "/code/engine/files-ABCDEFGH.pack", size: 4, stamp: "s" };
+  assert.deepEqual(siteEngineManifest(STORED, `${BUILD}manifest.json`, pack).pack, pack);
+  assert.equal("pack" in siteEngineManifest(STORED, `${BUILD}manifest.json`), false);
+});
+
+// A fetch that gives `answers` in turn (an error: the connection is lost), and counts its calls.
+function inTurn(answers: (Response | Error)[]) {
+  const calls: string[] = [];
+  const fetchFn = async (url: string | URL | Request) => {
+    const answer = answers[calls.push(String(url)) - 1];
+    if (answer instanceof Response) return answer;
+    throw answer;
+  };
+  return { fetchFn: fetchFn as typeof fetch, calls };
+}
+const LOST = new TypeError("fetch failed");
+
+test("a file is asked for again after a lost connection and a server's error", async () => {
+  const host = inTurn([LOST, new Response("", { status: 503 }), new Response("font")]);
+  const bytes = await fetched("https://data.example/a", host.fetchFn, [0, 0]);
+  assert.equal(Buffer.from(bytes).toString(), "font");
+});
+
+test("a file that stays out of reach fails after the last pause", async () => {
+  const host = inTurn([LOST, LOST, LOST]);
+  await assert.rejects(fetched("https://data.example/a", host.fetchFn, [0, 0]), /fetch failed/);
+  assert.equal(host.calls.length, 3);
+});
+
+test("a file that is not there fails at once", async () => {
+  const host = inTurn([new Response("", { status: 404 })]);
+  await assert.rejects(fetched("https://data.example/a", host.fetchFn, [0, 0]), /HTTP 404/);
+  assert.equal(host.calls.length, 1);
 });
