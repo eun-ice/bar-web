@@ -69,7 +69,7 @@ async function requestOf(options) {
     ...(options.logger ? { uiOptions: { ...request.uiOptions, logger: true } } : {}),
     ...(options.frames ? { frames: options.frames } : {}),
     ...(options.mode === "take" ? { takeSnapshot: { settleMs: options.settle } } : {}),
-    ...(options.mode === "play" ? { snapshots: false } : {}),
+    snapshots: options.mode === "resume",
   };
 }
 

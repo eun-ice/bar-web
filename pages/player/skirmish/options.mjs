@@ -8,8 +8,8 @@
 //   uipanels=A,B    admit only these panels by file name, `none` for the bridge alone
 //   background=M    background model fetch order: needed (default) or plan
 //   workers=N       the engine's threads
-//   snapshots=0     load the game even where there is a snapshot of it (snapshot/); 1: use it in any
-//                   browser (snapshot/tried-browsers.mjs)
+//   snapshots=0     load the game even where there is a snapshot of it (snapshot/); 1: wait for it,
+//                   in any browser (snapshot/tried-browsers.mjs)
 //   renderer=R      webgpu, webgl2 or auto
 //   speed=N         game speed once it runs, so an idle player's loss comes in seconds
 //   ordercheck=1    select the commander and right-click near it (viewer/skirmish-check.mjs)
@@ -42,8 +42,9 @@ function whole(text) {
 
 const wholeOr = (params, name, fallback) => (params.has(name) ? whole(params.get(name)) : fallback);
 
+// (replay/sim-worker.mjs `snapshots`)
 const wantsSnapshots = (params) =>
-  params.has("snapshots") ? params.get("snapshots") !== "0" : goesOnFromSnapshots();
+  params.has("snapshots") ? params.get("snapshots") !== "0" : goesOnFromSnapshots() && "ahead";
 
 export function skirmishOptions(params, storage) {
   const rendererChoice = rendererStart(params, storage);

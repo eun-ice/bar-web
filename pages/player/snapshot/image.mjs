@@ -123,25 +123,21 @@ async function readHead(filler) {
 // The head alone: what the image was made from.
 export const headOf = (stream) => readHead(new Filler(stream));
 
-const pageCount = (runs) => runs.reduce((sum, [, count]) => sum + count, 0);
-
 async function fillRecords(filler, target, width) {
   const columns = await filler.fill(new Uint8Array(target.length));
   fromColumns(columns, width, target);
 }
 
-async function fillGroup(filler, memory, { width, runs }, onPages) {
+async function fillGroup(filler, memory, { width, runs }) {
   for (const run of width === 1 ? runs : slicesOf(runs)) {
     const target = pagesOf(memory, run);
     await (width === 1 ? filler.fill(target) : fillRecords(filler, target, width));
-    onPages(run[1]);
   }
 }
 
 // Reads an image from a stream of bytes. `makeMemory(head)` gives the memory's bytes, all zero,
 // once the head is there. Answers the head with the contents of the files and pieces.
-// onRead(share) hears how much of the memory has come, from 0 to 1.
-export async function readImage(stream, makeMemory, onRead = () => {}) {
+export async function readImage(stream, makeMemory) {
   const filler = new Filler(stream);
   const head = await readHead(filler);
   const memory = makeMemory(head);
@@ -153,12 +149,6 @@ export async function readImage(stream, makeMemory, onRead = () => {}) {
   };
   const files = await contents(head.files);
   const pieces = await contents(head.pieces);
-  const pages = pageCount(head.groups.flatMap(({ runs }) => runs));
-  let read = 0;
-  const onPages = (count) => {
-    read += count;
-    onRead(read / pages);
-  };
-  for (const group of head.groups) await fillGroup(filler, memory, group, onPages);
+  for (const group of head.groups) await fillGroup(filler, memory, group);
   return { ...head, files, pieces };
 }

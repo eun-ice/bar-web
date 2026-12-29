@@ -24,14 +24,14 @@ export function snapshotMemory(memoryBytes, device, Memory = globalThis.WebAssem
 
 // {memory, state} from an image's stream. `accept(head)` throws for an image that is not wanted,
 // before the rest of it is read.
-export async function readSnapshot(stream, device, { onRead, accept = () => {} } = {}) {
+export async function readSnapshot(stream, device, { accept = () => {} } = {}) {
   let memory;
   const makeMemory = (head) => {
     accept(head);
     memory = snapshotMemory(head.memoryBytes, device);
     return new Uint8Array(memory.buffer);
   };
-  const state = await readImage(stream, makeMemory, onRead);
+  const state = await readImage(stream, makeMemory);
   return { memory, state };
 }
 

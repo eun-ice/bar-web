@@ -134,7 +134,7 @@ A download that breaks off goes on with an HTTP `Range` request, which counts th
 
 ## Snapshots of a loaded game
 
-A skirmish of the default setup starts from a snapshot of the engine as it is once it has loaded that game, where the data host has one ([engine-port.md](engine-port.md), "Starting from a snapshot"). `content/snapshots/<engine package>/index.json` lists them by a key: a hash of everything baked into the engine's memory (the engine package and width, its arguments and settings, the start script with the game version, map, sides and AIs, and the format). A page looks for its own key and takes no other, so a snapshot that does not fit is never used, and a site without one loads as before.
+A skirmish of the default setup, started from the setup card, goes on from a snapshot of the engine as it is once it has loaded that game, where the data host has one ([engine-port.md](engine-port.md), "Starting from a snapshot"). `content/snapshots/<engine package>/index.json` lists them by a key: a hash of everything baked into the engine's memory (the engine package and width, its arguments and settings, the start script with the game version, map, sides and AIs, and the format). A page looks for its own key and takes no other, so a snapshot that does not fit is never used, and a site without one loads as before.
 
 **When to make them.** After a change of the light engine's package, of `PINNED_GAME`, or of what the page hands the engine for the default setup (start script, settings, arguments), before the site with the change is deployed:
 
