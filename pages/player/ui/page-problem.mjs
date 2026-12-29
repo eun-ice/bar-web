@@ -80,6 +80,7 @@ const KINDS = {
   outOfMemory: { say: () => PROBLEMS.outOfMemory(), actions: ["play", "home"] },
   gameLost: { say: () => PROBLEMS.gameLost(), actions: ["play", "home"] },
   updated: { say: () => PROBLEMS.updated(), actions: ["reload"] },
+  partFailed: { say: () => PROBLEMS.pageFailed(), actions: ["retry", "home"] },
   otherRelease: { say: () => PROBLEMS.otherRelease(), actions: ["reloadSite"] },
   engineMissing: { say: (p) => PROBLEMS.engineMissing(p.detail), actions: ["recorded", "anyway"] },
   skirmishMissing: {
