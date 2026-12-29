@@ -1,4 +1,4 @@
-# recoil: 2026.09.03 with its series..web/light-join-all
+# recoil: 2026.09.03 with its series..web/light-join-snapshot
 # Written by scripts/engine-patches.sh export-light; applied by scripts/engine-patches.sh apply.
 
 diff --git a/rts/Game/CMakeLists.txt b/rts/Game/CMakeLists.txt
@@ -3454,10 +3454,10 @@ index 0000000000000000000000000000000000000000..7f4a35d48a4c646f5b85ee63c2abe398
 +});
 diff --git a/rts/System/Platform/Wasm/SnapshotContents.cpp b/rts/System/Platform/Wasm/SnapshotContents.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e994f7353e15642230260c3bc7f06fe616238a1d
+index 0000000000000000000000000000000000000000..4f1aaef6e9539d5c749b5f06dbb54fa9f2245c25
 --- /dev/null
 +++ b/rts/System/Platform/Wasm/SnapshotContents.cpp
-@@ -0,0 +1,97 @@
+@@ -0,0 +1,86 @@
 +/* This file is part of the Spring engine (GPL v2 or later), see LICENSE.html */
 +
 +#include "SnapshotContents.h"
@@ -3474,10 +3474,6 @@ index 0000000000000000000000000000000000000000..e994f7353e15642230260c3bc7f06fe6
 +#include "System/FileSystem/VFSHandler.h"
 +#include "System/Log/ILog.h"
 +#include "System/Misc/SpringTime.h"
-+
-+// the render interface's (bar-web), absent without it
-+std::span<std::uint8_t> BarRenderInterfaceHeights() __attribute__((weak));
-+void BarRenderInterfaceCopyHeights() __attribute__((weak));
 +
 +namespace {
 +
@@ -3499,12 +3495,6 @@ index 0000000000000000000000000000000000000000..e994f7353e15642230260c3bc7f06fe6
 +		luaRules->CollectGarbage(true);
 +	if (luaGaia != nullptr)
 +		luaGaia->CollectGarbage(true);
-+}
-+
-+void LeaveOutPublishedHeights()
-+{
-+	if (BarRenderInterfaceHeights)
-+		leftOut.Take({BarRenderInterfaceHeights()}, Timed("published heights", BarRenderInterfaceCopyHeights));
 +}
 +
 +// The heights come from the map's file, everything else from the heights.
@@ -3546,7 +3536,6 @@ index 0000000000000000000000000000000000000000..e994f7353e15642230260c3bc7f06fe6
 +void SnapshotContents::LeaveOut()
 +{
 +	CollectLuaGarbage();
-+	LeaveOutPublishedHeights();
 +	LeaveOutMap();
 +	LeaveOutPaths();
 +	LeaveOutPoolSums();
