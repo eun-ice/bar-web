@@ -130,3 +130,12 @@ test("a specular texture with no level small enough is left out", async () => {
   assert.equal(ground.viewer.ground.specular, null);
   assert.ok(used.specular.skipped);
 });
+
+test("the files' bytes are let go once the ground is set", async () => {
+  const ground = groundWithSpecular("maps/x_specular.dds");
+  const file = dxt5(8);
+  const setWith = [];
+  ground.viewer.setGround = () => setWith.push(file.length);
+  await load({ ...ground, read: async () => file }, { bc: true, specular: true });
+  assert.deepEqual([setWith, file.length], [[dxt5(8).length], 0]);
+});

@@ -140,6 +140,7 @@ export {
   type Playback,
 } from "./reader/interface-reader.ts";
 export { GameEventKind, ShotKind } from "./reader/layout.ts";
+export { letGo } from "./reader/let-go.ts";
 export { headingQuaternion } from "./reader/orientation.ts";
 export { readField, type Values, writeRecord } from "./reader/record-fields.ts";
 export type { GroundRecord, MapInfoRecord } from "./reader/records.ts";

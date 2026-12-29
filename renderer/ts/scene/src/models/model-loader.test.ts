@@ -159,6 +159,23 @@ test("a model is drawn as soon as its file is in, its textures replace the stand
   ]);
 });
 
+test("a texture's bytes are let go once it is set", async () => {
+  const { assets } = fakeAssets(ARM);
+  const files: Uint8Array[] = [];
+  const parse = assets.parseTexture;
+  assets.parseTexture = (bytes, path) => {
+    files.push(bytes);
+    return parse(bytes, path);
+  };
+  const loader = new ModelLoader(assets, fakeSink().sink, () => {}, null, {});
+  loader.want(5, "units/armpw.s3o");
+  await loader.settled();
+  assert.deepEqual(
+    files.map((bytes) => bytes.length),
+    [0, 0],
+  );
+});
+
 test("a texture shared by name (in any case) is loaded once", async () => {
   const run = load(ARM, [
     [5, "units/armpw.s3o"],

@@ -13,6 +13,7 @@
 // keeps the stand-in. What could not be read for now (unread.ts) is kept, and loaded after all once
 // retryLost() finds that files can be read again.
 
+import { letGo } from "../reader/let-go.ts";
 import type { TextureData } from "../terrain/texture-data.ts";
 import type { LoadBudget } from "../viewer/load-budget.ts";
 import { Surface } from "./feature-surface.ts";
@@ -585,6 +586,8 @@ export class ModelLoader {
     if (whole) this.whole.add(key);
     if (whole || !this.whole.has(key)) this.sink.setTexture(key, texture);
     this.stats.parseMs += now() - uploaded;
+    for (const { data } of texture.levels) letGo(data);
+    letGo(found.bytes);
     return true;
   }
 

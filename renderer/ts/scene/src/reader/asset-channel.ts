@@ -20,6 +20,8 @@ const realClock: PollClock = {
   wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 };
 
+const done = () => undefined;
+
 type AssetReader = Pick<InterfaceReader, "requestAsset" | "readAssetAnswer" | "assetBytes">;
 
 export class AssetChannel {
@@ -43,7 +45,7 @@ export class AssetChannel {
   // Requests are queued: the channel carries one at a time.
   find(path: string): Promise<Uint8Array | null> {
     const answer = this.chain.then(() => this.ask(path));
-    this.chain = answer.catch(() => undefined);
+    this.chain = answer.then(done, done); // without the bytes, which would stay until the next one
     return answer;
   }
 

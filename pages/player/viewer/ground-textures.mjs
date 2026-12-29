@@ -14,7 +14,7 @@ import {
   readTga,
   tilePages,
 } from "../../../renderer/ts/assets/dist/index.js";
-import { groundBytes } from "../../../renderer/ts/scene/dist/index.js";
+import { groundBytes, letGo } from "../../../renderer/ts/scene/dist/index.js";
 import { decodePng } from "./model-assets.mjs";
 
 const MAX_DECODED_SIZE = 2048; // without BC
@@ -184,6 +184,13 @@ async function loadParts(record, smf, read, options, used) {
   return parts;
 }
 
+// The bytes of all textures of loadParts.
+function textureData({ tiles, splatNormals, distribution, blendNormals, specular }) {
+  const textures = [...(splatNormals ?? []), distribution, blendNormals, specular].filter(Boolean);
+  return [...(tiles?.levels ?? []), ...textures.flatMap(({ levels }) => levels.map((l) => l.data))];
+}
+
+// `read` gives bytes nobody else holds: they are let go once the GPU has the textures.
 // options: level (full or reduced), bc, maxSize (the device's largest texture side),
 // phoneTiles (the tile file points at the phone set's pages), specular (false: not fetched).
 export async function loadGround(viewer, smf, read, options) {
@@ -191,7 +198,13 @@ export async function loadGround(viewer, smf, read, options) {
   if (!record) return { skipped: "the block has no ground record" };
   const started = performance.now();
   const used = {};
-  const parts = await loadParts(record, smf, read, options, used);
+  const files = [];
+  const kept = async (path) => {
+    const bytes = await read(path);
+    if (bytes) files.push(bytes);
+    return bytes;
+  };
+  const parts = await loadParts(record, smf, kept, options, used);
   const ground = {
     record,
     ...parts,
@@ -201,6 +214,8 @@ export async function loadGround(viewer, smf, read, options) {
   };
   await viewer.prepareGround(ground);
   viewer.setGround(ground);
+  const gpuBytes = groundBytes(ground);
+  for (const bytes of [...files, ...textureData(parts)]) letGo(bytes);
   return {
     used,
     tiles: parts.tiles && {
@@ -208,7 +223,7 @@ export async function loadGround(viewer, smf, read, options) {
       pagesZ: parts.tiles.pagesZ,
       pageTexels: parts.tiles.pageTexels,
     },
-    gpuBytes: groundBytes(ground),
+    gpuBytes,
     ms: Math.round(performance.now() - started),
   };
 }
