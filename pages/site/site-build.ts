@@ -5,10 +5,12 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { checkedAddress } from "../shared/site-config.mjs";
 import { newestFirst } from "../shared/site-engines.mjs";
+import { type EnginePack, type KnownFiles, writeEngineFiles } from "./engine-files.ts";
 import type { EngineManifest } from "./engine-package.ts";
 import {
   type FetchedEngine,
   fetchEngine,
+  fetchEngineFiles,
   type SiteEngine,
   type WrittenEngine,
   writeEngineScripts,
@@ -37,6 +39,7 @@ export interface BuildPage {
 export interface BuildEngine {
   stored: EngineManifest;
   manifest: string;
+  pack?: EnginePack;
 }
 
 export interface SiteBuild {
@@ -127,8 +130,18 @@ export function checkEngineBuilds({ builds = [], barbs = [], lights = [] }: Engi
   if (lights.length > 0) throw alone("light");
 }
 
-const fetchedEngines = (builds: string[] = []) =>
-  Promise.all(builds.map((build) => fetchEngine(checkedAddress("engine.build", build))));
+async function fetchedEngine(address: string, known: KnownFiles): Promise<FetchedEngine> {
+  const build = checkedAddress("engine.build", address);
+  const engine = await fetchEngine(build);
+  return { ...engine, files: await fetchEngineFiles(build, engine.manifest, known) };
+}
+
+// One after the other: each asks for many files at once (engine-files.ts AT_ONCE).
+async function fetchedEngines(builds: string[] = [], known: KnownFiles) {
+  const engines: FetchedEngine[] = [];
+  for (const build of builds) engines.push(await fetchedEngine(build, known));
+  return engines;
+}
 
 export function engineVersionsOf(
   engines: FetchedEngine[],
@@ -169,17 +182,17 @@ function neutralEnginePolicy(versions: FetchedVersion[]): string {
 }
 
 async function writeEngines(site: string, builds: EngineBuilds): Promise<BuildEngineVersion[]> {
-  const [engines, barbs, lights] = await Promise.all([
-    fetchedEngines(builds.builds),
-    fetchedEngines(builds.barbs),
-    fetchedEngines(builds.lights),
-  ]);
+  const known: KnownFiles = new Map();
+  const engines = await fetchedEngines(builds.builds, known);
+  const barbs = await fetchedEngines(builds.barbs, known);
+  const lights = await fetchedEngines(builds.lights, known);
   const versions = engineVersionsOf(engines, barbs, lights);
   if (versions.length === 0) return [];
   const policy = neutralEnginePolicy(versions);
   const written = (f: FetchedEngine) => ({
     stored: f.manifest,
     manifest: writeEngineScripts(site, f, policy),
+    ...(f.files ? { pack: writeEngineFiles(site, f.files) } : {}),
   });
   return versions.map(({ version, engine, barb, light }) => ({
     version,

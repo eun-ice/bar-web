@@ -144,3 +144,10 @@ test("each build has its own program's hash", () => {
   assert.equal(archManifest(manifest, "wasm64").wasmIntegrity, "sha256-64");
   assert.equal(archManifest(manifest, "wasm32").wasmIntegrity, "sha256-32");
 });
+
+test("the pack of the engine's files only from the page's own origin", () => {
+  const pack = { url: "/code/engine/files-ABCDEFGH.pack", size: 3, stamp: "s" };
+  const at = (url) => resolvedManifest({ pack: { ...pack, url } }, STORED, ALLOWED).pack;
+  assert.deepEqual(at(pack.url), { ...pack, url: `https://site.example${pack.url}` });
+  assert.throws(() => at("https://data.example/files.pack"), /pack of the engine's files refused/);
+});

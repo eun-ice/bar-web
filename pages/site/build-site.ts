@@ -174,7 +174,7 @@ async function configuredEngine(
   fetchFn = fetch,
 ) {
   const build = await storedAt(engine.stored.id, sources, fetchFn);
-  return writeEngineManifest(out, engine.manifest, engine.stored, build);
+  return writeEngineManifest(out, engine.manifest, engine.stored, build, engine.pack);
 }
 
 // site.json's engine field (versions newest first). Writes the engines' manifests into the site.

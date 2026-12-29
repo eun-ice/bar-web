@@ -6,8 +6,8 @@ import { CACHE_NAME } from "../../shared/content-store/cache-layout.mjs";
 import { readSite } from "../../shared/site-config.mjs";
 import { engineDevice } from "../../ui/engine-support.mjs";
 import { clearProblem, showProblem } from "../../ui/problem.mjs";
-import { cacheEntries } from "../replay/mounts.mjs";
-import { openCache, openContent, sortEntries } from "../replay/opfs-cache.mjs";
+import { lackingEngineFiles } from "../replay/engine-files.mjs";
+import { openCache, openContent } from "../replay/opfs-cache.mjs";
 import { programBytesOf } from "../replay/program.mjs";
 import { contentToDownload } from "../replay/replay-content.mjs";
 import { lookupSource } from "../replay/sources.mjs";
@@ -28,7 +28,7 @@ const sumOf = (entries) => entries.reduce((n, { size }) => n + (size ?? 0), 0);
 // The engine's files not stored yet; the program counts when any file is missing (the browser's cache keeps it).
 async function engineMissing(manifestUrl, dir) {
   const manifest = await (await fetch(manifestUrl)).json();
-  const { kept, missing } = await sortEntries(dir, cacheEntries(manifest.mounts));
+  const { kept, missing } = await lackingEngineFiles(dir, manifest);
   const program = missing.length > 0 ? await programBytesOf(manifest, manifestUrl) : 0;
   return { bytes: sumOf(missing) + program, stored: kept.length > 0 };
 }

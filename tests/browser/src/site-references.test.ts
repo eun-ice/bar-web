@@ -216,3 +216,11 @@ test("a retry is logged", async () => {
   );
   assert.deepEqual(logged, ["https://s.example/a: HTTP 500; asking again (1 of 2)"]);
 });
+
+test("an engine's manifest leads to the pack of the engine's files", () => {
+  const manifest = { engine: "e.js", pack: { url: "/code/engine/files-ABCDEFGH.pack" } };
+  assert.deepEqual(referencesOf("engine/e/manifest.json", JSON.stringify(manifest)), [
+    ["engine/e/e.js"],
+    ["code/engine/files-ABCDEFGH.pack"],
+  ]);
+});

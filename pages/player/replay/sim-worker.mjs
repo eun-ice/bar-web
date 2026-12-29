@@ -46,6 +46,7 @@ import { ARCHIVE_MTIME } from "./archive-cache.mjs";
 import { backgroundMode, backgroundPlan } from "./background-plan.mjs";
 import { createBlockCache } from "./block-cache.mjs";
 import { createContentAhead } from "./content-ahead.mjs";
+import { syncEngineFiles } from "./engine-files.mjs";
 import * as engineFs from "./engine-fs.mjs";
 import { EngineLogFilter } from "./engine-log-filter.mjs";
 import { engineMemory } from "./engine-memory.mjs";
@@ -62,14 +63,7 @@ import { luaUIReplacement } from "./luaui-mode.mjs";
 import { withLuaUIStub } from "./luaui-stub.mjs";
 import { downloadBytes, downloadText } from "./memory-store.mjs";
 import { archManifest, byMount, cacheEntries, resolvedManifest } from "./mounts.mjs";
-import {
-  expectedBytes,
-  openCache,
-  openCached,
-  openContent,
-  openStore,
-  syncFiles,
-} from "./opfs-cache.mjs";
+import { expectedBytes, openCache, openContent, openStore } from "./opfs-cache.mjs";
 import { createOutbox } from "./outbox.mjs";
 import { packPlace } from "./pack-store.mjs";
 import { isFetched, isTexture } from "./prefetch.mjs";
@@ -167,10 +161,10 @@ async function requireSplatFix(arch) {
 }
 
 // `onPlanned(stats)` hears what is missing before the first of it comes.
-async function prepareFiles(dir, mounts, { onPhase = phase, onPlanned = () => {} } = {}) {
-  const entries = cacheEntries(mounts);
+async function prepareFiles(dir, manifest, { onPhase = phase, onPlanned = () => {} } = {}) {
+  const entries = cacheEntries(manifest.mounts);
   const report = progressReports(outbox.post, { total: entries.length });
-  const download = await syncFiles(dir, entries, {
+  const { download, openFiles } = await syncEngineFiles(dir, manifest, {
     line,
     onProgress: (stats) => {
       report(stats);
@@ -181,7 +175,7 @@ async function prepareFiles(dir, mounts, { onPhase = phase, onPlanned = () => {}
   });
   onPhase("mount");
   const started = performance.now();
-  const files = byMount(entries, await openCached(dir, entries));
+  const files = byMount(entries, await openFiles());
   return { download, mounts: files, openSeconds: (performance.now() - started) / 1000 };
 }
 
@@ -191,7 +185,7 @@ async function manifestInputs(manifest) {
   const dir = await openCache(CACHE_NAME);
   const [expected, files] = await Promise.all([
     fetchJson(manifest.expected),
-    prepareFiles(dir, manifest.mounts),
+    prepareFiles(dir, manifest),
   ]);
   const inputs = { expected, files, demoFile: manifest.demoFile };
   const content = files.mounts[CONTENT_MOUNT] ?? [];
@@ -300,7 +294,7 @@ function startEngineFiles(manifest) {
     planned = ({ plannedFiles }) => resolve(plannedFiles);
   });
   const files = openCache(CACHE_NAME).then((dir) =>
-    prepareFiles(dir, manifest.mounts, { onPhase: () => {}, onPlanned: planned }),
+    prepareFiles(dir, manifest, { onPhase: () => {}, onPlanned: planned }),
   );
   files.catch(() => planned({ plannedFiles: 0 })); // told where it is waited for
   const programBytes = missing.then((n) => (n > 0 ? asked : 0));
