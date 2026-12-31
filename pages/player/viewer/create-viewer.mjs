@@ -7,6 +7,7 @@ import { usageHandle } from "../../usage/index.mjs";
 import { track } from "../../usage/track.mjs";
 import { loadPart } from "../ui/load-part.mjs";
 import { PageProblem } from "../ui/page-problem.mjs";
+import { adapterInfo, adapterLabel } from "./adapter-info.mjs";
 import { gameWebGl2 } from "./webgl2-context.mjs";
 
 // The renderer's start (its choice, WebGPU device and pipelines, or the canvas's WebGL2 context
@@ -70,12 +71,13 @@ async function drawingParts({ gpu, pipelines }, { samples }) {
 // Nothing is awaited from here until the viewer draws, so that a device lost by now stops it.
 function webGpuViewer(canvas, reader, { adapter, device, features }, { gpuErrors, pipelines }) {
   const viewer = new Viewer(canvas, reader, webGpuBackend(device, canvas, pipelines));
+  const info = adapterInfo(adapter);
   return {
     viewer,
     gpuErrors,
-    adapter: `${adapter.info.vendor} ${adapter.info.architecture}`.trim(),
+    adapter: adapterLabel(info),
     gpu: {
-      webgpu: adapterInfo(adapter),
+      webgpu: info,
       webgl: webglRenderer(),
       features,
       limits: gpuLimits(device),
@@ -120,12 +122,6 @@ async function webGl2Viewer(canvas, reader, start, options) {
     adapter: `webgl2 ${webgl?.renderer ?? ""}`.trim(),
     gpu: { webgpu: null, webgl, features: [], limits: glLimits(gl) },
   };
-}
-
-function adapterInfo(adapter) {
-  const { vendor, architecture, device, description } = adapter.info;
-  const isFallbackAdapter = adapter.info.isFallbackAdapter ?? adapter.isFallbackAdapter ?? null;
-  return { vendor, architecture, device, description, isFallbackAdapter };
 }
 
 // The unmasked WebGL renderer and vendor of a throwaway context: tells whether the browser
