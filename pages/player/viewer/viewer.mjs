@@ -534,6 +534,13 @@ export async function startViewer(manifestUrl, page, options, request = {}, harn
     run.sync = watchSync(document.body, {
       name: nameOfGame(request.handover),
       leave: null,
+      game: () => ({
+        arch: request.arch,
+        manifest: manifestUrl,
+        battle: request.handover?.battle,
+        log: run.log,
+        names: (run.viewer?.players() ?? []).map((player) => player.name),
+      }),
     });
     run.onLog = reportConnect(run.live.online, run.sync.lines);
     run.engineWatch = createEngineWatch();

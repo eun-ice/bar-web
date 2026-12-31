@@ -3,8 +3,8 @@
 
 import { element } from "../../ui/dom.mjs";
 import { track } from "../../usage/track.mjs";
-
-const PER_SECOND = 30;
+import { withoutColours } from "./log-lines.mjs";
+import { syncRecord } from "./sync-record.mjs";
 
 // Anchored after the log's time and frame: a chat line carries its sender's label first, so typing
 // the words in chat cannot raise the warning. (engine: NETMSG_SYSTEMMSG)
@@ -17,10 +17,6 @@ export function syncErrorOf(line) {
   const [, names, frame, got, correct] = found;
   return { players: names.split(/,\s*/), frame: Number(frame), got, correct };
 }
-
-// strips terminal colour codes, ESC [ n m
-export const withoutColours = (line) =>
-  line.replaceAll(`${String.fromCharCode(27)}[`, "[").replace(/\[\d+m/g, "");
 
 // The lobby writes MyPlayerName, a room by link myplayername.
 export function playerNameOf(script) {
@@ -39,12 +35,13 @@ export function warningText(error) {
   return `Out of sync with the game since frame ${error.frame}. What you see here may differ from the other players' game.`;
 }
 
-// `leave` is null for a spectator.
-export function watchSync(body, { name, leave }, trackEvent = track) {
+// `leave` is null for a spectator, who stays in the game. `game()`: what the usage event tells
+// besides the error (sync-record.mjs).
+export function watchSync(body, { name, leave, game = () => ({}) }, trackEvent = track) {
   let shown = null;
   const show = (error) => {
     shown = error;
-    trackEvent("sync_error", { position: Math.round(error.frame / PER_SECOND) });
+    trackEvent("sync_error", syncRecord(error, { role: leave ? "play" : "watch", ...game() }));
     console.error(
       `[sync] desync: ${error.players.join(", ")} in frame ${error.frame} (got ${error.got}, correct is ${error.correct})`,
     );

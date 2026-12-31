@@ -4,7 +4,6 @@ import { checkedEvent } from "../../usage/catalogue.mjs";
 import { listenTo } from "../../usage/track.mjs";
 import {
   aiOf,
-  buildOf,
   endFields,
   kindOf,
   loadedFields,
@@ -66,11 +65,6 @@ test("a room's game on BAR's server (no AI asked for) tells the AI as none", () 
   const fields = startFields({ net: { ai: null }, arch: "wasm64" }, MANIFEST);
   assert.deepEqual([fields.mode, fields.ai], ["online", "none"]);
   assert.ok(checkedEvent("skirmish_start", { ...fields, side: undefined }));
-});
-
-test("the build is read from the manifest's address, if it has one", () => {
-  assert.equal(buildOf(MANIFEST), "2026.09.03-i12-6e10ba20e646");
-  assert.equal(buildOf("/manifest.json"), undefined);
 });
 
 test("game time is whole seconds at 30 frames a second", () => {

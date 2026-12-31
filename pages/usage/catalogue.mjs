@@ -456,8 +456,19 @@ export const ONLINE = {
     fields: { kind: ["lobby", "game"] },
   },
   sync_error: {
-    when: "the game server said our engine went out of sync in an online game (the game time of that frame, seconds); once per page load",
-    fields: { position: "int" },
+    when: "the game server said our engine went out of sync in an online game: the game time of that frame (seconds), the frame, our checksum and the right one, watched or played, the engine, the game's version and map, and the engine's last log lines without chat and names; once per page load",
+    fields: {
+      position: "int",
+      frame: "int",
+      got: "word",
+      correct: "word",
+      role: ["watch", "play"],
+      arch: "word?",
+      build: "word?",
+      game: "text?",
+      map: "text?",
+      log: "log?",
+    },
   },
 };
 

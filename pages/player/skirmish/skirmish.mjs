@@ -498,10 +498,17 @@ function chatOf(run) {
   };
 }
 
-function watchNetSync(run) {
+function watchNetSync(run, manifest) {
   run.sync = watchSync(document.body, {
     name: nameOfGame(run.net.request.handover),
     leave: () => quitGame(run),
+    game: () => ({
+      arch: run.arch,
+      manifest,
+      battle: run.net.request.handover?.battle,
+      log: run.log,
+      names: (run.viewer?.players() ?? []).map((player) => player.name),
+    }),
   });
   run.onLog = reportConnect(run.net.online, run.sync.lines);
 }
@@ -582,7 +589,7 @@ export async function startSkirmish(manifestUrl, page, options, game) {
   if (lobby?.setLoading) run.loadScreen = reportingLoad(run.loadScreen, lobby.setLoading);
   const picture = loadingPicture(game.thumbs, game);
   if (picture) run.removeBackdrop = showMapBackdrop(page.canvas, picture);
-  if (run.net) watchNetSync(run);
+  if (run.net) watchNetSync(run, manifestUrl);
   const stopPing = watchHandoverPing(run.net?.request.handover, () => run.viewer?.players?.());
   if (options.memory) {
     run.memoryWatch = watchRunMemory(run);

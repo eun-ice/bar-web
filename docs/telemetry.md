@@ -89,7 +89,7 @@ while this file is out of date: regenerate the tables with
 - **Never sent.** Text a viewer typed (a search sends its length), a player's name (a followed
   player is a slot number), chat, positions, replay contents; for a skirmish or BAR online no
   account name, password, battle title or address, and no map that is not on the setup card's list
-  (it counts as `other`). Every field in the catalogue has a
+  (it counts as `other`), but for `sync_error`, which names the map and the game's version. Every field in the catalogue has a
   type or a closed list; the sender drops what does not fit.
 - **A view** is ten seconds played (wall-clock, visible, not paused, not held), once per page
   load. The Worker counts one view per request that carries a `view` event.
@@ -224,4 +224,4 @@ or more, refreshed at most every ten minutes) for the count on a card and the or
 | `battle` | action (watch | join | spectate | play | rejoin), result (ready | failed | left), seconds (int) | a battle was entered (watching, joining a room as a player or spectator, a game against an AI, a rejoin): how it ended and how long it took |
 | `quick_match` | shape (1v1), result (joined | merged | met | skirmish | cancelled | failed), waited_s (int) | a press of Quick match on the Open games page ended: a game started with someone (joined: in their waiting room, merged: our waiting room gave way to theirs, met: they came to ours), the skirmish link was followed, it was cancelled (also by leaving the page), or it failed; the seconds since the press |
 | `disconnect` | kind (lobby | game) | the lobby's connection ended without a logout, or an online game's engine stopped |
-| `sync_error` | position (int) | the game server said our engine went out of sync in an online game (the game time of that frame, seconds); once per page load |
+| `sync_error` | position (int), frame (int), got (word), correct (word), role (watch | play), arch (word?), build (word?), game (text?), map (text?), log (log?) | the game server said our engine went out of sync in an online game: the game time of that frame (seconds), the frame, our checksum and the right one, watched or played, the engine, the game's version and map, and the engine's last log lines without chat and names; once per page load |

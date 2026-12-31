@@ -1,12 +1,11 @@
 // What a skirmish tells the usage statistics: coarse values from closed lists, never a name.
 
+import { buildOf } from "../../shared/engine-name.mjs";
 import { track } from "../../usage/track.mjs";
 import { MAPS } from "./maps.mjs";
 import { roomTag } from "./room-tag.mjs";
 import { shapeOf } from "./team-names.mjs";
 import { OPPONENTS } from "./teams.mjs";
-
-const ENGINE_BUILD = /\/engine\/([a-z0-9][a-z0-9._-]{0,31})\//;
 
 function aiKey({ ai, profile }) {
   return OPPONENTS.find((o) => o.ai === ai && o.profile === profile)?.key ?? "other";
@@ -15,10 +14,6 @@ function aiKey({ ai, profile }) {
 export function aiOf(ais) {
   const keys = new Set(ais.map(aiKey));
   return keys.size === 1 ? [...keys][0] : "mixed";
-}
-
-export function buildOf(manifestUrl) {
-  return ENGINE_BUILD.exec(String(manifestUrl))?.[1];
 }
 
 const mapKey = (name) => MAPS.find((m) => m.name === name)?.key ?? "other";

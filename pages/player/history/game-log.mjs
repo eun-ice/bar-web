@@ -17,7 +17,7 @@
 import { allyTeamsOf, factionsOf, teamNames } from "../skirmish/team-names.mjs";
 import { OPPONENTS } from "../skirmish/teams.mjs";
 import { allyNumbers } from "../spectate/link-room.mjs";
-import { withoutColours } from "../spectate/sync-warning.mjs";
+import { withoutColours } from "../spectate/log-lines.mjs";
 
 // ended: over without a result for us, a watched game's end among them.
 // closed: the page was closed or reloaded, or went elsewhere, during the game.
