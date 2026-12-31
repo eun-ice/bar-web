@@ -112,7 +112,7 @@ export function problemAfter(answer) {
   });
 }
 
-// "Submit it": the page opened again waits for the replay (watch/conversion-wait.mjs). Otherwise
+// "Request this replay": the page opened again waits for the replay (watch/conversion-wait.mjs). Otherwise
 // the card says why not.
 function convertHere(root, { path, id, ways }) {
   return async ({ currentTarget: button }) => {

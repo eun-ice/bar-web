@@ -7,7 +7,7 @@ import { PAGE_FAILED, RETRY } from "./page-failed.mjs";
 export const ACTIONS = {
   retry: RETRY,
   home: "All replays",
-  convert: "Submit it",
+  convert: "Request this replay",
   recorded: "Watch recorded replays",
   reload: "Reload",
   play: "Back to Play",
@@ -60,7 +60,7 @@ export const PROBLEMS = {
   }),
   replayUnconverted: () => ({
     title: "This replay is not here",
-    text: "Submit it to watch it here, if bar-rts.com still has it.",
+    text: "Request it to watch it here, if bar-rts.com still has it.",
   }),
   replayUnconvertible: (reason) => ({
     title: "This replay is not here",
@@ -72,7 +72,7 @@ export const PROBLEMS = {
   }),
   replayNotConverted: () => ({
     title: "This replay could not be prepared",
-    text: "Something went wrong with it. You can submit it again.",
+    text: "Something went wrong with it. You can request it again.",
   }),
   replayFailed: (error) => ({
     title: "The replay did not load",

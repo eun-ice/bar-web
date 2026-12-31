@@ -83,7 +83,7 @@ import { phoneTextures } from "../viewer/phone-textures.mjs";
 import { readLostAgain } from "../viewer/read-again.mjs";
 import { seconds, until } from "../viewer/waits.mjs";
 import { assetReader, previewReader } from "./assets.mjs";
-import { openedAddresses } from "./conversion-wait.mjs";
+import { askableProblem, openedAddresses } from "./conversion-wait.mjs";
 import { profileAndScale } from "./device.mjs";
 import { takeEarly } from "./early-files.mjs";
 import { GraphicsRecovery } from "./graphics-recovery.mjs";
@@ -389,9 +389,9 @@ export async function watch(page, params, measures = pageMeasures) {
     onWait: (ms) => loading.step(`opening the recording again in ${ms / 1000} s`),
     isNewer: isNewerFormat,
     isOlder: isOlderFormat,
-  }).catch((e) => {
+  }).catch(async (e) => {
     loading.fail("recording", e.cause ?? e, rec);
-    throw e;
+    throw await askableProblem(e);
   });
   page.debug?.attachPlayer(player);
   page.usage?.attachPlayer(player);

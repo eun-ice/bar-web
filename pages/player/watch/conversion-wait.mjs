@@ -69,6 +69,21 @@ async function waitFor(first, ask, view) {
   return end;
 }
 
+const GONE = new Set(["missing", "withdrawn"]);
+const ASKABLE = new Set(["none", "waiting"]);
+
+/**
+ * The problem to tell of a recording that did not open: one that has left the site can be asked
+ * for again, unless the site still counts the replay as there.
+ */
+export async function askableProblem(problem, { here = location.href, fetchFn = fetch } = {}) {
+  if (!GONE.has(problem?.kind)) return problem;
+  const [path, id] = [conversionsPath(await readSite(here, fetchFn)), pageReplayId(here)];
+  const now = path && id ? await readConversion(path, id, { fetchFn }) : null;
+  if (!ASKABLE.has(now?.state)) return problem;
+  return new PageProblem("unconverted", { cause: problem, detail: id });
+}
+
 // The addresses of a replay the page did not find, once it is converted; throws `missing`, or
 // with why it cannot be converted or the way to ask for it, when it is not on its way.
 async function convertedAddresses(missing, canvas) {

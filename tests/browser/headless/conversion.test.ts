@@ -107,7 +107,7 @@ async function visit(body: (visit: Visit) => Promise<void>): Promise<void> {
 const lookAgain = (page: Page) =>
   page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
 
-const convertIt = (page: Page) => page.getByRole("button", { name: "Submit it" });
+const convertIt = (page: Page) => page.getByRole("button", { name: "Request this replay" });
 const button = (page: Page) => page.getByRole("button", { name: "Submit this replay" });
 
 test("a pasted replay is converted, waited for, and starts by itself", async () => {
